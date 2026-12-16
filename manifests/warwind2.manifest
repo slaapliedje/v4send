@@ -1,0 +1,13 @@
+# War Wind II: Human Onslaught (1997, DreamForge / SSI) for RTSigh on a Vampire.
+title   War Wind II: Human Onslaught
+steam   1741150
+gog     1441098222
+folder  War Wind II - Human Onslaught
+folder  War Wind II Human Onslaught
+folder  War Wind II
+need    WARWIND2.EXE
+need    DATA/RES.000
+dest    Games:WarWind2
+copy    WARWIND2.EXE
+copy    DATA
+option  films   DATA/VIDS   the films between the missions (241 MB)
