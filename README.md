@@ -1,7 +1,7 @@
 # v4send
 
 Copies a game's files from the Steam or GOG install on your PC to an Apollo **Vampire V4** over
-the network, for Amiga ports that use the original game's data (such as RTSigh, the War Wind
+the network, for Amiga ports that use the original game's data (such as [RTSigh](https://github.com/slaapliedje/rtsigh), the War Wind
 engine).
 
 Two small programs:
