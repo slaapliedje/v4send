@@ -7,7 +7,8 @@
  * kept, so an interrupted copy goes on where it stopped. It writes nowhere but under the drawer:
  * the one given here, or else the one the PC proposes (never on a system volume).
  *
- *   Shell:      v4recv [DEST=drawer] [CODE=n] [NAME=text] [PORT=n] [KEEP]
+ *   Shell:      v4recv [DEST=drawer] [CODE=n] [NAME=text] [PORT=n] [KEEP] [WINDOW]
+ *               (WINDOW: its own window, as from Workbench: for an installer that runs it)
  *   Workbench:  the same as tooltypes in its icon.
  *
  * It also builds on Linux and Mac (POSIX), to test the PC side without a Vampire:
@@ -386,14 +387,15 @@ static void readOptions(int argc, char **argv)
 		CurrentDir(old);
 		con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
 	} else {
-		LONG a[5] = { 0 };
-		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S", a, NULL);
+		LONG a[6] = { 0 };
+		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S,WINDOW/S", a, NULL);
 		if (!rd) { PrintFault(IoErr(), (CONST_STRPTR)"v4recv"); exit(10); }
 		if (a[0]) { snprintf(opt.dest, sizeof opt.dest, "%s", (char *)a[0]); opt.fixed = 1; }
 		if (a[1]) snprintf(opt.code, sizeof opt.code, "%s", (char *)a[1]);
 		if (a[2]) snprintf(opt.name, sizeof opt.name, "%s", (char *)a[2]);
 		if (a[3]) opt.port = (int)*(LONG *)a[3];
 		opt.keep = a[4] != 0;
+		if (a[5]) con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
 		FreeArgs(rd);
 	}
 }

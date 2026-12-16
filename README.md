@@ -38,6 +38,7 @@ v4recv's options (Shell arguments or tooltypes in its icon):
 | `NAME=text` | the name the PC sees |
 | `PORT=n` | another port than 47320 |
 | `KEEP` | keep waiting after a transfer |
+| `WINDOW` | (Shell) open its own window, as from Workbench: for an installer that runs it |
 
 Without `DEST`, v4recv takes the drawer from the manifest (e.g. `Games:WarWind`), but never on a
 system volume. The volume has to exist.
