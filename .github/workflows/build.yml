@@ -1,0 +1,93 @@
+# Builds v4send for Linux, Windows and macOS, and v4recv for the Amiga, on every push; each build
+# is kept as a download on the run's page. A tag v* also makes a draft release with all four.
+#
+# The Amiga build uses ApolloCrossDev (GCC-6.50-Dev), Apollo's toolchain, built here once and kept
+# in the Actions cache (the first build takes about 25 minutes; afterwards seconds), as
+# ApolloKnowledgeBase's own CI does.
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04                       # an older glibc, so it runs on older distributions too
+    steps:
+      - uses: actions/checkout@v4
+      - run: make && make test && make dist-linux
+      - uses: actions/upload-artifact@v4
+        with: { name: v4send-linux, path: build/dist/*.tar.gz }
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: make dist-win
+      - uses: actions/upload-artifact@v4
+        with: { name: v4send-windows, path: build/dist/*.zip }
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make && make test && make dist-mac
+      - run: lipo -info build/v4send-mac
+      - uses: actions/upload-artifact@v4
+        with: { name: v4send-macos, path: build/dist/*.zip }
+
+  amiga:
+    runs-on: ubuntu-24.04                       # ApolloCrossDev supports Ubuntu 24.04 only
+    env:
+      ACD_DIR: /home/runner/ApolloCrossDev
+      PREFIX: /home/runner/ApolloCrossDev/Compilers/GCC-6.50-Dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the ApolloCrossDev build key
+        id: key
+        run: |
+          sha=$(git ls-remote https://github.com/WDrijver/ApolloCrossDev refs/heads/main | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git init -q /home/runner/acd-key && cd /home/runner/acd-key
+          git fetch -q --depth 1 --filter=blob:none https://github.com/WDrijver/ApolloCrossDev $sha
+          echo "build=$(git rev-parse --short=12 FETCH_HEAD:GCC-6.50-Dev-Linux.sh)-$(git rev-parse --short=12 FETCH_HEAD:Compilers/_archives)" >> "$GITHUB_OUTPUT"
+      - name: Restore ApolloCrossDev
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.PREFIX }}
+          key: apollocrossdev-gcc650dev-${{ steps.key.outputs.build }}
+      - name: Build ApolloCrossDev
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 180
+        env: { TERM: xterm }
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          git init -q "$ACD_DIR" && cd "$ACD_DIR"
+          git fetch -q --depth 1 https://github.com/WDrijver/ApolloCrossDev ${{ steps.key.outputs.sha }}
+          git checkout -q FETCH_HEAD
+          bash GCC-6.50-Dev-Linux.sh
+          test -x "$PREFIX/bin/m68k-amigaos-gcc" || { echo "::error::m68k-amigaos-gcc missing after the build"; exit 1; }
+      - name: Save ApolloCrossDev
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.PREFIX }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: make dist-amiga AMIGACC=$PREFIX/bin/m68k-amigaos-gcc
+      - uses: actions/upload-artifact@v4
+        with: { name: v4recv-amiga, path: build/dist/*.zip }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos, amiga]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --title "v4send $GITHUB_REF_NAME" --generate-notes -R "$GITHUB_REPOSITORY"

@@ -3,7 +3,7 @@
 #   make amiga      v4recv for the Vampire (bebbo's m68k-amigaos-gcc)
 #   make win        v4send.exe (mingw-w64)
 #   make test       a whole transfer between the two on this computer
-#   make dist       the archives: Linux, Windows, Amiga
+#   make dist       the archives: Linux, Windows, Amiga (dist-mac on a Mac)
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 B        = build
@@ -44,16 +44,33 @@ test: $(B)/v4send $(B)/v4recv
 	tests/loop.sh
 
 DIST = $(B)/dist
-dist: $(B)/v4send $(B)/amiga/v4recv $(B)/win/v4send.exe $(B)/mkicon
-	rm -rf $(DIST) && mkdir -p $(DIST)/linux/v4send/manifests $(DIST)/win/v4send/manifests $(DIST)/amiga/v4recv
+# One archive per system; "make dist" builds them all here (the Mac's needs a Mac: GitHub builds it).
+dist-linux: $(B)/v4send
+	rm -rf $(DIST)/linux && mkdir -p $(DIST)/linux/v4send/manifests
 	cp $(B)/v4send README.md COPYING $(DIST)/linux/v4send/ && cp manifests/*.manifest $(DIST)/linux/v4send/manifests/
+	cd $(DIST)/linux && tar czf ../v4send-$(VERSION)-linux-x86_64.tar.gz v4send
+
+dist-win: $(B)/win/v4send.exe
+	rm -rf $(DIST)/win && mkdir -p $(DIST)/win/v4send/manifests
 	cp $(B)/win/v4send.exe COPYING $(DIST)/win/v4send/ && cp README.md $(DIST)/win/v4send/README.txt && cp manifests/*.manifest $(DIST)/win/v4send/manifests/
-	cp $(B)/amiga/v4recv COPYING $(DIST)/amiga/v4recv/ && cp README.md $(DIST)/amiga/v4recv/README.txt && $(B)/mkicon $(DIST)/amiga/v4recv/v4recv.info && $(B)/mkicon $(DIST)/amiga/v4recv.info --drawer
-	cd $(DIST)/linux && tar czf ../v4send-$(VERSION)-linux.tar.gz v4send
-	cd $(DIST)/win && rm -f ../v4send-$(VERSION)-windows.zip && zip -qr ../v4send-$(VERSION)-windows.zip v4send
+	cd $(DIST)/win && rm -f ../v4send-$(VERSION)-windows-x86_64.zip && zip -qr ../v4send-$(VERSION)-windows-x86_64.zip v4send
+
+# The Mac's: one program for Apple silicon and Intel.
+dist-mac: | $(B)
+	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o $(B)/v4send-mac pc/v4send.c pc/find.c $(COMMON)
+	rm -rf $(DIST)/mac && mkdir -p $(DIST)/mac/v4send/manifests
+	cp $(B)/v4send-mac $(DIST)/mac/v4send/v4send && cp README.md COPYING $(DIST)/mac/v4send/ && cp manifests/*.manifest $(DIST)/mac/v4send/manifests/
+	cd $(DIST)/mac && rm -f ../v4send-$(VERSION)-macos.zip && zip -qr ../v4send-$(VERSION)-macos.zip v4send
+
+dist-amiga: $(B)/amiga/v4recv $(B)/mkicon
+	rm -rf $(DIST)/amiga && mkdir -p $(DIST)/amiga/v4recv
+	cp $(B)/amiga/v4recv COPYING $(DIST)/amiga/v4recv/ && cp README.md $(DIST)/amiga/v4recv/README.txt
+	$(B)/mkicon $(DIST)/amiga/v4recv/v4recv.info && $(B)/mkicon $(DIST)/amiga/v4recv.info --drawer
 	cd $(DIST)/amiga && rm -f ../v4recv-$(VERSION)-amiga.zip && zip -qr ../v4recv-$(VERSION)-amiga.zip v4recv v4recv.info
+
+dist: dist-linux dist-win dist-amiga
 
 clean:
 	rm -rf $(B)
 
-.PHONY: all amiga win test dist clean
+.PHONY: all amiga win test dist dist-linux dist-win dist-mac dist-amiga clean
