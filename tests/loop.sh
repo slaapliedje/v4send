@@ -85,6 +85,40 @@ recvAsk ""
 "$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send7.log" 2>&1; r=$?; stop
 [ $r = 0 ] && grep -q 'Done: 0 sent, 4 already there' "$T/send7.log" && ok "no answer keeps the PC's drawer" || { no "no answer keeps the PC's drawer"; cat "$T/send7.log"; }
 
+# A port's converter run on the PC first: its output is what goes. A folder name with a space and a quote.
+mkdir -p "$T/port" "$T/Bob's game/data"
+printf 'hello amiga\n' > "$T/Bob's game/data/notes.txt"; cp "$T/game/GAME.EXE" "$T/Bob's game/"
+cat > "$T/port/conv.sh" <<'C'
+#!/bin/sh
+# conv.sh GAME OUT [--extra]: GAME.EXE as is, the notes in capitals, and with --extra one file more
+set -e
+mkdir -p "$2/data"
+cp "$1/GAME.EXE" "$2/"
+tr a-z A-Z < "$1/data/notes.txt" > "$2/data/NOTES.TXT"
+[ "${3:-}" = --extra ] && echo extra > "$2/data/EXTRA.TXT"
+exit 0
+C
+cat > "$T/port/conv.manifest" <<M
+title   Converted Game
+need    game.exe
+dest    Games:Conv
+prepare     sh {here}/conv.sh {game} {out}
+prepare-if  extra  --extra
+copy    GAME.EXE
+copy    data
+option  extra  data/EXTRA.TXT  one file more
+M
+recv
+XDG_CACHE_HOME="$T/cache" "$B/v4send" --from "$T/Bob's game" --to 127.0.0.1:$PORT --code 424242 --with extra "$T/port/conv.manifest" > "$T/send8.log" 2>&1; r=$?; stop
+C2="$T/out/Games/Conv"
+[ $r = 0 ] && grep -q 'HELLO AMIGA' "$C2/data/NOTES.TXT" 2>/dev/null && [ -f "$C2/data/EXTRA.TXT" ] && cmp -s "$T/game/GAME.EXE" "$C2/GAME.EXE" && [ -f "$T/cache/v4send/conv/data/NOTES.TXT" ] \
+	&& ok "prepare runs the port's converter here and sends what it made" || { no "prepare runs the port's converter"; cat "$T/send8.log"; }
+XDG_CACHE_HOME="$T/cache2" "$B/v4send" --from "$T/Bob's game" --dry-run "$T/port/conv.manifest" > "$T/send9.log" 2>&1
+grep -q 'not run: --dry-run' "$T/send9.log" && [ ! -e "$T/cache2/v4send/conv" ] && ok "--dry-run shows the converter and does not run it" || { no "--dry-run shows the converter"; cat "$T/send9.log"; }
+printf 'exit 3\n' > "$T/port/conv.sh"; recv
+XDG_CACHE_HOME="$T/cache3" "$B/v4send" --from "$T/Bob's game" --to 127.0.0.1:$PORT --code 424242 "$T/port/conv.manifest" > "$T/send10.log" 2>&1; r=$?; stop
+[ $r != 0 ] && grep -q 'nothing sent' "$T/send10.log" && [ ! -e "$T/out/Games/Conv/data/EXTRA.TXT.part" ] && ok "a converter that fails stops it before anything is sent" || { no "a converter that fails stops it"; cat "$T/send10.log"; }
+
 [ $fails = 0 ] && rm -rf "$T" || echo "(left in $T)"
 echo "loop: $fails failed"
 exit $fails

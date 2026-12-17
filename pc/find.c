@@ -131,6 +131,13 @@ int manifestRead(const char *file, Manifest *m, char *why, int wn)
 		else if (!strcmp(k, "folder")) ADD(folder, nfolder);
 		else if (!strcmp(k, "steam")) ADD(steam, nsteam);
 		else if (!strcmp(k, "gog")) ADD(gog, ngog);
+		else if (!strcmp(k, "prepare")) snprintf(m->prepare, sizeof m->prepare, "%s", v);
+		else if (!strcmp(k, "prepare-if") && m->nprepIf < 16) {   /* prepare-if NAME ARGS... */
+			int used = 0;
+			if (sscanf(v, "%31s %n", m->prepIf[m->nprepIf].name, &used) < 1 || !v[used]) { snprintf(why, (size_t)wn, "%s line %d: prepare-if NAME ARGUMENTS", file, ln); fclose(f); return -1; }
+			snprintf(m->prepIf[m->nprepIf].args, sizeof m->prepIf[0].args, "%s", v + used);
+			m->nprepIf++;
+		}
 		else if (!strcmp(k, "copy") && m->nitem < 64) { snprintf(m->item[m->nitem].path, sizeof m->item[0].path, "%s", v); m->nitem++; }
 		else if (!strcmp(k, "option") && m->nitem < 64) {   /* option NAME PATH about... */
 			char name[32] = "", path[256] = "";
@@ -146,6 +153,12 @@ int manifestRead(const char *file, Manifest *m, char *why, int wn)
 	}
 	fclose(f);
 	if (!m->title[0] || !m->dest[0] || !m->nneed) { snprintf(why, (size_t)wn, "%s: it needs title, dest and need", file); return -1; }
+	if (m->nprepIf && !m->prepare[0]) { snprintf(why, (size_t)wn, "%s: prepare-if without prepare", file); return -1; }
+	{                                                   /* its folder, for {here} */
+		const char *s = strrchr(file, '/'), *b = strrchr(file, '\\');
+		if (b > s) s = b;
+		if (s) snprintf(m->here, sizeof m->here, "%.*s", (int)(s - file), file); else snprintf(m->here, sizeof m->here, ".");
+	}
 	return 0;
 }
 

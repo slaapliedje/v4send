@@ -10,6 +10,9 @@ typedef struct {
 	int nneed, nfolder, nsteam, ngog;
 	struct { char path[256]; int isOption; char name[32], about[160]; } item[64];
 	int nitem;
+	char prepare[512], here[FIND_PATH];                  /* a command run on this computer first; the manifest's folder */
+	struct { char name[32], args[256]; } prepIf[16];     /* arguments added to it when an option is taken */
+	int nprepIf;
 } Manifest;
 
 typedef struct { char path[FIND_PATH], store[32]; } Found;

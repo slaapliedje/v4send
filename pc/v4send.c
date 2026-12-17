@@ -10,6 +10,10 @@
  *     --dry-run        the files it would send, and stop
  *     --port N         v4recv's port (47320)
  *     --manifests DIR  where the .manifest files are
+ *
+ * A manifest with "prepare" has a command run here first (the port's own converter, given the
+ * game's folder and a working folder kept between runs); what it leaves in the working folder is
+ * what is sent. A manifest is like a program: use the ones that come with the ports you trust.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -27,6 +31,7 @@
 #define strncasecmp _strnicmp
 #else
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -308,6 +313,81 @@ static int sendGame(const Manifest *m)
 	return bad ? 1 : 0;
 }
 
+/* ---- prepare: the port's converter, run here before sending ---- */
+static void quoteInto(char *out, size_t n, const char *s)    /* s added to out as one shell argument */
+{
+	size_t k = strlen(out);
+#ifdef _WIN32
+	snprintf(out + k, n - k, "\"%s\"", s);                /* Windows paths hold no double quotes */
+#else
+	if (k + 3 > n) return;
+	out[k++] = '\'';                                    /* '...', with each ' as '\'' */
+	for (; *s && k + 6 < n; s++) {
+		if (*s == '\'') { memcpy(out + k, "'\\''", 4); k += 4; }
+		else out[k++] = *s;
+	}
+	out[k++] = '\''; out[k] = 0;
+#endif
+}
+
+static int makeDirs(const char *p)
+{
+	char part[FIND_PATH];
+	size_t i, k = strlen(p);
+	for (i = 1; i <= k; i++) {
+		if (p[i] != '/' && p[i] != '\\' && p[i]) continue;
+		if (i == 2 && p[1] == ':') continue;               /* C: */
+		snprintf(part, sizeof part, "%.*s", (int)i, p);
+		if (isDirectory(part)) continue;
+#ifdef _WIN32
+		if (!CreateDirectoryA(part, NULL)) return -1;
+#else
+		if (mkdir(part, 0755)) return -1;
+#endif
+	}
+	return 0;
+}
+
+static void workDir(const char *manifest, char *out, size_t n)   /* the cache folder, per manifest */
+{
+	const char *base = NULL, *e, *name = manifest, *s;
+	char tmp[FIND_PATH];
+#ifdef _WIN32
+	base = getenv("LOCALAPPDATA");
+	snprintf(tmp, sizeof tmp, "%s\\v4send", base ? base : ".");
+#elif defined(__APPLE__)
+	snprintf(tmp, sizeof tmp, "%s/Library/Caches/v4send", homeDir());
+#else
+	base = getenv("XDG_CACHE_HOME");
+	if (base && *base) snprintf(tmp, sizeof tmp, "%s/v4send", base); else snprintf(tmp, sizeof tmp, "%s/.cache/v4send", homeDir());
+#endif
+	if ((s = strrchr(name, '/'))) name = s + 1;
+	if ((s = strrchr(name, '\\'))) name = s + 1;
+	e = strstr(name, ".manifest");
+	snprintf(out, n, "%s/%.*s", tmp, (int)(e ? e - name : (long)strlen(name)), name);
+}
+
+static void prepareCommand(const Manifest *m, const char *game, const char *out, char *cmd, size_t n)
+{
+	const char *p = m->prepare;
+	int i;
+	cmd[0] = 0;
+	while (*p && strlen(cmd) + 8 < n) {
+		const char *with = !strncmp(p, "{game}", 6) ? game : !strncmp(p, "{out}", 5) ? out : !strncmp(p, "{here}", 6) ? m->here : NULL;
+		if (with) {                                     /* {here}/script: the whole word quoted */
+			char word[FIND_PATH * 2];
+			size_t len = p[1] == 'o' ? 5 : 6, w;
+			snprintf(word, sizeof word, "%s", with);
+			w = strcspn(p + len, " \t");
+			snprintf(word + strlen(word), sizeof word - strlen(word), "%.*s", (int)w, p + len);
+			quoteInto(cmd, n, word);
+			p += len + w;
+		} else { size_t k = strlen(cmd); cmd[k] = *p++; cmd[k + 1] = 0; }
+	}
+	for (i = 0; i < m->nprepIf; i++)
+		if (optionWanted(m->prepIf[i].name)) snprintf(cmd + strlen(cmd), n - strlen(cmd), " %s", m->prepIf[i].args);
+}
+
 static void usage(void)
 {
 	fprintf(stderr, "usage: v4send [--to ADDRESS] [--code N] [--from DIR] [--dest DRAWER] [--with OPTION] [--dry-run] GAME\n"
@@ -372,7 +452,18 @@ int main(int argc, char **argv)
 		for (i = 0; i < n && n > 1; i++) printf("  %-14s %s\n", found[i].store, found[i].path);
 	}
 	printf("%s: %s (%s)\n", m.title, found[0].path, found[0].store);
-	listFiles(&m, found[0].path);
+	if (m.prepare[0]) {                                  /* the port's converter first; then its output is sent */
+		char out[FIND_PATH], cmd[4096];
+		workDir(path, out, sizeof out);
+		prepareCommand(&m, found[0].path, out, cmd, sizeof cmd);
+		printf("Preparing it here first, into %s:\n  %s\n", out, cmd);
+		if (opt.dry) { printf("(not run: --dry-run)\n"); return 0; }
+		if (makeDirs(out)) die("cannot make %s", out);
+		fflush(stdout);
+		if ((i = system(cmd)) != 0) die("preparing %s failed (%d): nothing sent", m.title, i);
+		listFiles(&m, out);
+	} else
+		listFiles(&m, found[0].path);
 	if (!nfiles) die("nothing to send");
 	{
 		int any = 0;

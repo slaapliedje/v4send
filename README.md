@@ -84,6 +84,28 @@ at 7 MB/s.
 
 `option NAME PATH WORDS` leaves PATH out unless `--with NAME` is given.
 
+**Converting on the PC first.** A port whose Amiga data has to be made from the game's (music to
+another format, videos re-encoded, a CD image unpacked) can have its own converter run on the PC,
+where it takes seconds instead of the Amiga's minutes:
+
+    prepare     python3 {here}/prepare-data.py {game} {out}
+    prepare-if  videos  --videos               added to the command with --with videos
+    copy        Data                           from {out} now: what the converter made
+    option      videos  Video  the videos, re-encoded (slow)
+
+`{game}` is the game's folder, `{here}` the manifest's folder (ship the converter next to it) and
+`{out}` a working folder kept between runs (in the user's cache folder: `~/.cache/v4send/NAME`,
+`~/Library/Caches/v4send/NAME`, `%LOCALAPPDATA%\v4send\NAME`). v4send prints the command before
+running it; `--dry-run` only prints it. If the command fails, nothing is sent. `need` still names
+the files that identify the installed game.
+
+**A manifest is like a program**: with `prepare` it runs a command on your computer. Use the
+manifests that come with the ports you trust.
+
+Each port ships its own manifest (and converter) with its PC download; v4send finds manifests next
+to itself, in `manifests` beside it or the current folder, or where `--manifests` says, and also
+takes a `.manifest` file's path as the game.
+
 v4send looks in Steam's libraries (all of them), GOG Galaxy (Windows registry and default
 folders), Heroic and Lutris on Linux, CrossOver bottles on the Mac and Wine prefixes; `--from DIR`
 gives the folder by hand.
