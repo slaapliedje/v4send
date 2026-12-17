@@ -7,7 +7,7 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 B        = build
-VERSION  = 0.1
+VERSION  = 0.2
 COMMON   = common/vsock.c common/crc32.c
 HDRS     = common/vsock.h common/crc32.h common/proto.h pc/find.h
 
