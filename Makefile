@@ -7,7 +7,7 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -D_FORTIFY_SOURCE=2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 B        = build
-VERSION  = 0.2
+VERSION  = 0.2.1
 COMMON   = common/vsock.c common/crc32.c
 HDRS     = common/vsock.h common/crc32.h common/proto.h pc/find.h
 

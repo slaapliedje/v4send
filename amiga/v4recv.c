@@ -45,7 +45,7 @@
 #include <hardware/custom.h>
 extern struct WBStartup *_WBenchMsg;
 struct Library *IconBase;
-static const char version[] __attribute__((used)) = "$VER: v4recv " V4_VERSION " (16.12.2026)";
+static const char version[] __attribute__((used)) = "$VER: v4recv " V4_VERSION " (17.12.2026)";
 #else
 #include <errno.h>
 #include <sys/stat.h>
