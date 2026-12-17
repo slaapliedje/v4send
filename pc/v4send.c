@@ -357,7 +357,8 @@ static void workDir(const char *manifest, char *out, size_t n)   /* the cache fo
 	base = getenv("LOCALAPPDATA");
 	snprintf(tmp, sizeof tmp, "%s\\v4send", base ? base : ".");
 #elif defined(__APPLE__)
-	snprintf(tmp, sizeof tmp, "%s/Library/Caches/v4send", homeDir());
+	base = getenv("XDG_CACHE_HOME");                    /* set on purpose: used here too */
+	if (base && *base) snprintf(tmp, sizeof tmp, "%s/v4send", base); else snprintf(tmp, sizeof tmp, "%s/Library/Caches/v4send", homeDir());
 #else
 	base = getenv("XDG_CACHE_HOME");
 	if (base && *base) snprintf(tmp, sizeof tmp, "%s/v4send", base); else snprintf(tmp, sizeof tmp, "%s/.cache/v4send", homeDir());
