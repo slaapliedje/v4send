@@ -53,12 +53,12 @@ static void die(const char *fmt, ...)
 	exit(1);
 }
 
-/* ---- the manifests: next to the program, in ./manifests, or --manifests ---- */
+/* ---- the manifests: --manifests, next to the program, in ./manifests, or here ---- */
 static char exeDir[FIND_PATH];
 
 static int manifestPath(const char *game, char *out, int n)
 {
-	const char *dirs[4];
+	const char *dirs[5];
 	char a[FIND_PATH], b[FIND_PATH];
 	int i, k = 0;
 	if (strstr(game, ".manifest") && isFile(game, NULL)) { snprintf(out, (size_t)n, "%s", game); return 0; }
@@ -66,6 +66,7 @@ static int manifestPath(const char *game, char *out, int n)
 	snprintf(a, sizeof a, "%s/manifests", exeDir); dirs[k++] = a;
 	snprintf(b, sizeof b, "%s/../manifests", exeDir); dirs[k++] = b;
 	dirs[k++] = "manifests";
+	dirs[k++] = ".";                                     /* a port's PC drawer: run from there */
 	for (i = 0; i < k; i++) { snprintf(out, (size_t)n, "%s/%s.manifest", dirs[i], game); if (isFile(out, NULL)) return 0; }
 	return -1;
 }
@@ -427,6 +428,7 @@ int main(int argc, char **argv)
 		snprintf(a, sizeof a, "%s/manifests", exeDir); dirEach(a, addManifest, &l);
 		snprintf(b, sizeof b, "%s/../manifests", exeDir); dirEach(b, addManifest, &l);
 		dirEach("manifests", addManifest, &l);
+		dirEach(".", addManifest, &l);
 		if (!l.n) die("no .manifest files found (--manifests DIR)");
 		qsort(l.names, (size_t)l.n, sizeof l.names[0], (int (*)(const void *, const void *))strcmp);
 		for (i = 0; i < l.n; i++) {

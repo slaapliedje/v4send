@@ -46,20 +46,20 @@ test: $(B)/v4send $(B)/v4recv
 DIST = $(B)/dist
 # One archive per system; "make dist" builds them all here (the Mac's needs a Mac: GitHub builds it).
 dist-linux: $(B)/v4send
-	rm -rf $(DIST)/linux && mkdir -p $(DIST)/linux/v4send/manifests
-	cp $(B)/v4send README.md COPYING $(DIST)/linux/v4send/ && cp manifests/*.manifest $(DIST)/linux/v4send/manifests/
+	rm -rf $(DIST)/linux && mkdir -p $(DIST)/linux/v4send
+	cp $(B)/v4send README.md COPYING $(DIST)/linux/v4send/
 	cd $(DIST)/linux && tar czf ../v4send-$(VERSION)-linux-x86_64.tar.gz v4send
 
 dist-win: $(B)/win/v4send.exe
-	rm -rf $(DIST)/win && mkdir -p $(DIST)/win/v4send/manifests
-	cp $(B)/win/v4send.exe COPYING $(DIST)/win/v4send/ && cp README.md $(DIST)/win/v4send/README.txt && cp manifests/*.manifest $(DIST)/win/v4send/manifests/
+	rm -rf $(DIST)/win && mkdir -p $(DIST)/win/v4send
+	cp $(B)/win/v4send.exe COPYING $(DIST)/win/v4send/ && cp README.md $(DIST)/win/v4send/README.txt
 	cd $(DIST)/win && rm -f ../v4send-$(VERSION)-windows-x86_64.zip && zip -qr ../v4send-$(VERSION)-windows-x86_64.zip v4send
 
 # The Mac's: one program for Apple silicon and Intel.
 dist-mac: | $(B)
 	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o $(B)/v4send-mac pc/v4send.c pc/find.c $(COMMON)
-	rm -rf $(DIST)/mac && mkdir -p $(DIST)/mac/v4send/manifests
-	cp $(B)/v4send-mac $(DIST)/mac/v4send/v4send && cp README.md COPYING $(DIST)/mac/v4send/ && cp manifests/*.manifest $(DIST)/mac/v4send/manifests/
+	rm -rf $(DIST)/mac && mkdir -p $(DIST)/mac/v4send
+	cp $(B)/v4send-mac $(DIST)/mac/v4send/v4send && cp README.md COPYING $(DIST)/mac/v4send/
 	cd $(DIST)/mac && rm -f ../v4send-$(VERSION)-macos.zip && zip -qr ../v4send-$(VERSION)-macos.zip v4send
 
 dist-amiga: $(B)/amiga/v4recv $(B)/mkicon

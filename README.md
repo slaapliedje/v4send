@@ -29,7 +29,8 @@ From the [releases](https://github.com/slaapliedje/v4send/releases):
   first time, run `xattr -d com.apple.quarantine v4send/v4send` or allow it in System Settings,
   Privacy & Security.
 
-Keep the `manifests` folder next to the program (or name another with `--manifests`).
+The games' manifests come with the ports: run v4send in the folder of the port's PC download
+that holds them, or give `--manifests DIR`, or a `.manifest` file's path.
 
 ## Use
 
@@ -38,7 +39,8 @@ PC starts sending, v4recv asks where the game goes: a drawer requester opens at 
 game's manifest proposes (`Games:` for War Wind), and the game's own drawer (`WarWind`) is made
 in the drawer you pick. Pick that drawer itself to update a copy already there.
 
-On the PC:
+On the PC, in the folder of the port's PC download that holds its manifests (RTSigh's
+`manifests`, for example):
 
     v4send --list                 the games it has manifests for, and where it found them
     v4send warwind                send War Wind (asks for the code)
