@@ -5,15 +5,22 @@
  * code, then sends the files one by one. Every file goes into a temporary file first and takes
  * its name only when its CRC-32 is right; a file already there with the same size and CRC is
  * kept, so an interrupted copy goes on where it stopped. It writes nowhere but under the drawer:
- * the one given here, or else the one the PC proposes (never on a system volume).
+ * the one given here (DEST), the one the person at the Vampire picks when the PC proposes one
+ * (a drawer requester, starting where the PC proposed: Games: for Games:WarWind; the game's own
+ * drawer, WarWind, is made in the drawer picked), or, with nobody to ask, the PC's proposal
+ * (never on a system volume).
  *
- *   Shell:      v4recv [DEST=drawer] [CODE=n] [NAME=text] [PORT=n] [KEEP] [WINDOW]
- *               (WINDOW: its own window, as from Workbench: for an installer that runs it)
+ *   Shell:      v4recv [DEST=drawer] [CODE=n] [NAME=text] [PORT=n] [KEEP] [WINDOW] [ASK] [NOASK]
+ *               (WINDOW: its own window, as from Workbench: for an installer that runs it;
+ *                ASK: the requester, in a Shell; NOASK: none, take the PC's drawer. It asks
+ *                from Workbench and with WINDOW or ASK; not otherwise in a Shell, which may be
+ *                a remote one that looks interactive but has nobody at the screen.)
  *   Workbench:  the same as tooltypes in its icon.
  *
  * It also builds on Linux and Mac (POSIX), to test the PC side without a Vampire:
- *               v4recv [--dest DIR] [--code N] [--name TEXT] [--port N] [--keep]
- * There a drawer "Vol:Path" from the PC goes to ./Vol/Path, or under --dest.
+ *               v4recv [--dest DIR] [--code N] [--name TEXT] [--port N] [--keep] [--ask]
+ * There a drawer "Vol:Path" from the PC goes to ./Vol/Path, or under --dest; --ask reads the
+ * drawer to put the game's drawer in ("Vol:Path", or nothing for the PC's) from the input.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -29,6 +36,8 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/icon.h>
+#include <proto/asl.h>
+#include <libraries/asl.h>
 #include <dos/dos.h>
 #include <dos/rdargs.h>
 #include <workbench/startup.h>
@@ -52,7 +61,7 @@ static clock_t tNet, tCrc, tWrite;
 #define TIME(acc, stmt) stmt
 #endif
 
-static struct { char dest[V4_PATH], code[16], name[64]; int port, keep, fixed; } opt;
+static struct { char dest[V4_PATH], code[16], name[64]; int port, keep, fixed, ask; } opt;
 static unsigned char *buf;
 
 /* ---- saying things: the Shell, or a console window when started from Workbench ---- */
@@ -259,6 +268,61 @@ static int destFromPc(const char *want, char *out, size_t n, char *why, size_t w
 	return 0;
 }
 
+/* The person at this machine picks where the game goes: the drawer to make the PC's last part
+ * (WarWind) in, starting where the PC proposed (Games:). 0 picked, 1 cancelled, -1 cannot ask. */
+static int askDrawer(const char *game, const char *want, char *out, size_t n)
+{
+	char parent[V4_PATH], leaf[128], got[V4_PATH];
+	const char *c = strrchr(want, '/');
+	size_t k;
+	if (!c) c = strchr(want, ':');
+	if (!c || !c[1]) return -1;                         /* a bare volume: nothing to make in it */
+	snprintf(parent, sizeof parent, "%.*s", (int)(c - want + (*c == ':')), want);
+	snprintf(leaf, sizeof leaf, "%s", c + 1);
+#ifdef AMIGA_OS
+	{
+		struct Library *AslBase = OpenLibrary((CONST_STRPTR)"asl.library", 37);
+		struct FileRequester *fr;
+		char title[200];
+		int r = -1;
+		if (!AslBase) return -1;
+		snprintf(title, sizeof title, "Where should %s go? (a drawer %s is made in it)", game[0] ? game : "it", leaf);
+		if ((fr = AllocAslRequestTags(ASL_FileRequest, TAG_DONE))) {
+			if (AslRequestTags(fr, ASLFR_TitleText, (ULONG)title,
+			                   ASLFR_InitialDrawer, (ULONG)(fileSize(parent, NULL) == 2 ? parent : "SYS:"),
+			                   ASLFR_DrawersOnly, TRUE, ASLFR_DoSaveMode, TRUE,
+			                   ASLFR_PositiveText, (ULONG)"Here", ASLFR_InitialHeight, 300, TAG_DONE)) {
+				snprintf(got, sizeof got, "%s", (char *)fr->fr_Drawer);
+				r = 0;
+			} else r = 1;
+			FreeAslRequest(fr);
+		}
+		CloseLibrary(AslBase);
+		if (r) return r;
+		if (!strchr(got, ':')) {                        /* a drawer relative to here: give it its full name */
+			BPTR l = Lock((CONST_STRPTR)(got[0] ? got : ""), ACCESS_READ);
+			if (!l || !NameFromLock(l, (STRPTR)got, sizeof got)) { if (l) UnLock(l); return -1; }
+			UnLock(l);
+		}
+	}
+#else
+	say("Where should %s go? The drawer %s is made in it [%s]: ", game[0] ? game : "it", leaf, parent);
+	if (!fgets(got, sizeof got, stdin)) return 1;
+	got[strcspn(got, "\r\n")] = 0;
+	if (!got[0]) snprintf(got, sizeof got, "%s", parent);
+	{                                                   /* Vol:Path -> BASE/Vol/Path, as from the PC */
+		char why[200], mapped[V4_PATH];
+		if (destFromPc(got, mapped, sizeof mapped, why, sizeof why) && strcmp(got, parent)) { say("%s\n", why); return 1; }
+		if (strcmp(got, parent)) snprintf(got, sizeof got, "%s", mapped);
+		else { destFromPc(want, out, n, why, sizeof why); return 0; }
+	}
+#endif
+	k = strlen(got);                                    /* the game's own drawer picked already: not WarWind/WarWind */
+	if (k >= strlen(leaf) && !strcasecmp(got + k - strlen(leaf), leaf) && (k == strlen(leaf) || strchr(":/", got[k - strlen(leaf) - 1]))) snprintf(out, n, "%s", got);
+	else join(out, n, got, leaf);
+	return 0;
+}
+
 /* ---- one connection: the code, the drawer, the files ---- */
 static int session(vsock s, const char *peer, int *wrong)
 {
@@ -283,8 +347,15 @@ static int session(vsock s, const char *peer, int *wrong)
 		if (vsLine(r, line, sizeof line, V4_WAIT) <= 0) { say("lost the PC: %s\n", vsWhy()); goto out; }
 		if (!strncmp(line, "GAME ", 5)) snprintf(game, sizeof game, "%s", line + 5);
 		else if (!strncmp(line, "DEST ", 5)) {
+			int a = 1;
 			if (opt.fixed) snprintf(dest, sizeof dest, "%s", opt.dest);
-			else if (destFromPc(line + 5, dest, sizeof dest, why, sizeof why)) { vsPrintf(s, "NO %s", why); say("Not sent: %s\n", why); goto out; }
+			else if (opt.ask) {
+				say("Choose where %s goes, in the requester.\n", game[0] ? game : "it");
+				vsPrintf(s, "ASKING");                  /* the PC waits for the person here */
+				a = askDrawer(game, line + 5, dest, sizeof dest);
+				if (a == 1) { vsPrintf(s, "NO cancelled on the Vampire"); say("Cancelled.\n"); goto out; }
+			}
+			if (!opt.fixed && a && destFromPc(line + 5, dest, sizeof dest, why, sizeof why)) { vsPrintf(s, "NO %s", why); say("Not sent: %s\n", why); goto out; }
 			if (makeAll(dest)) { vsPrintf(s, "NO cannot make the drawer %s: %s", dest, dosWhy()); say("Cannot make the drawer %s: %s\n", dest, dosWhy()); goto out; }
 			{ double fr = freeBytes(dest); vsPrintf(s, "DEST %ld %s", fr < 0 ? -1L : (long)(fr / 1024 > 2147483647.0 ? 2147483647.0 : fr / 1024), dest); }   /* in KB */
 		} else if (sscanf(line, "TOTAL %lu %lu", &nfiles, &kb) == 2) {   /* the size in KB */
@@ -382,13 +453,15 @@ static void readOptions(int argc, char **argv)
 			if ((v = FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"NAME"))) snprintf(opt.name, sizeof opt.name, "%s", v);
 			if ((v = FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"PORT"))) opt.port = atoi((char *)v);
 			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"KEEP")) opt.keep = 1;
+			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"NOASK")) opt.ask = -1;
 			FreeDiskObject(d);
 		}
 		CurrentDir(old);
 		con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+		opt.ask = opt.ask < 0 ? 0 : 1;                  /* someone double-clicked it: ask them */
 	} else {
-		LONG a[6] = { 0 };
-		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S,WINDOW/S", a, NULL);
+		LONG a[8] = { 0 };
+		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S,WINDOW/S,NOASK/S,ASK/S", a, NULL);
 		if (!rd) { PrintFault(IoErr(), (CONST_STRPTR)"v4recv"); exit(10); }
 		if (a[0]) { snprintf(opt.dest, sizeof opt.dest, "%s", (char *)a[0]); opt.fixed = 1; }
 		if (a[1]) snprintf(opt.code, sizeof opt.code, "%s", (char *)a[1]);
@@ -396,6 +469,7 @@ static void readOptions(int argc, char **argv)
 		if (a[3]) opt.port = (int)*(LONG *)a[3];
 		opt.keep = a[4] != 0;
 		if (a[5]) con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+		opt.ask = !a[6] && (a[5] || a[7]);              /* not IsInteractive(): over rsh it says yes */
 		FreeArgs(rd);
 	}
 }
@@ -410,7 +484,8 @@ static void readOptions(int argc, char **argv)
 		else if (!strcmp(argv[i], "--name") && i + 1 < argc) snprintf(opt.name, sizeof opt.name, "%s", argv[++i]);
 		else if (!strcmp(argv[i], "--port") && i + 1 < argc) opt.port = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--keep")) opt.keep = 1;
-		else { fprintf(stderr, "usage: v4recv [--dest DIR [--fixed]] [--code N] [--name TEXT] [--port N] [--keep]\n"); exit(2); }
+		else if (!strcmp(argv[i], "--ask")) opt.ask = 1;
+		else { fprintf(stderr, "usage: v4recv [--dest DIR [--fixed]] [--code N] [--name TEXT] [--port N] [--keep] [--ask]\n"); exit(2); }
 	}
 }
 #endif
@@ -436,6 +511,7 @@ int main(int argc, char **argv)
 	say("    The code is:  %s\n\n", opt.code);
 	if (me) say("This machine is %s, port %d.\n", vsAddr(me), opt.port);
 	if (opt.fixed) say("Files go into %s.\n", opt.dest);
+	else if (opt.ask) say("You will be asked where the game goes.\n");
 	say("Press Ctrl-C to stop.\n\n");
 	for (;;) {
 		int w = vsWait(tcp, udp, 1000);

@@ -71,6 +71,20 @@ grep -q "escape.*NO not a path" "$T/raw.log" && [ ! -e "$T/out/outside.txt" ] &&
 grep -q "system.*NO it will not write to SYS:" "$T/raw.log" && ok "a system drawer is refused" || { no "a system drawer is refused"; cat "$T/raw.log"; }
 grep -q "colon.*NO not a path" "$T/raw.log" && ok "a path with a volume in it is refused" || { no "a path with a volume in it is refused"; cat "$T/raw.log"; }
 
+# Asked at the Vampire: the answer is the drawer the game's own drawer (TestGame) is made in.
+recvAsk() { printf '%s\n' "$1" | "$B/v4recv" --dest "$T/out" --code 424242 --port $PORT --ask > "$T/recv.log" 2>&1 & RPID=$!; i=0; while ! grep -q 'The code' "$T/recv.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; }
+recvAsk "Work:Stuff"
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send5.log" 2>&1; r=$?; stop
+[ $r = 0 ] && grep -q 'choose where Test Game goes' "$T/send5.log" && cmp -s "$T/game/GAME.EXE" "$T/out/Work/Stuff/TestGame/GAME.EXE" \
+	&& ok "asked, it goes into the drawer picked, in its own drawer" || { no "asked, it goes into the drawer picked"; cat "$T/send5.log" "$T/recv.log"; }
+recvAsk "Work:Stuff/TestGame"
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send6.log" 2>&1; r=$?; stop
+[ $r = 0 ] && grep -q 'Done: 0 sent, 4 already there' "$T/send6.log" && [ ! -e "$T/out/Work/Stuff/TestGame/TestGame" ] \
+	&& ok "picking the game's own drawer does not make another in it" || { no "picking the game's own drawer"; cat "$T/send6.log"; }
+recvAsk ""
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send7.log" 2>&1; r=$?; stop
+[ $r = 0 ] && grep -q 'Done: 0 sent, 4 already there' "$T/send7.log" && ok "no answer keeps the PC's drawer" || { no "no answer keeps the PC's drawer"; cat "$T/send7.log"; }
+
 [ $fails = 0 ] && rm -rf "$T" || echo "(left in $T)"
 echo "loop: $fails failed"
 exit $fails

@@ -254,6 +254,11 @@ static int sendGame(const Manifest *m)
 	vsPrintf(s, "GAME %s", m->title);
 	vsPrintf(s, "DEST %s", opt.dest ? opt.dest : m->dest);
 	if (vsLine(r, line, sizeof line, 30000) <= 0) die("%s", vsWhy());
+	if (!strcmp(line, "ASKING")) {                      /* someone at the Vampire picks the drawer */
+		printf("On the Vampire, choose where %s goes...\n", m->title);
+		fflush(stdout);
+		if (vsLine(r, line, sizeof line, 30 * 60000) <= 0) die("%s", vsWhy());
+	}
 	if (!strncmp(line, "NO ", 3)) die("the Vampire said: %s", line + 3);
 	{
 		int used = 0;

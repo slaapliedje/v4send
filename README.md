@@ -33,7 +33,10 @@ Keep the `manifests` folder next to the program (or name another with `--manifes
 
 ## Use
 
-On the Vampire, double-click **v4recv** (or run it in a Shell). It shows a six-digit code.
+On the Vampire, double-click **v4recv** (or run it in a Shell). It shows a six-digit code. When the
+PC starts sending, v4recv asks where the game goes: a drawer requester opens at the drawer the
+game's manifest proposes (`Games:` for War Wind), and the game's own drawer (`WarWind`) is made
+in the drawer you pick. Pick that drawer itself to update a copy already there.
 
 On the PC:
 
@@ -55,9 +58,11 @@ v4recv's options (Shell arguments or tooltypes in its icon):
 | `PORT=n` | another port than 47320 |
 | `KEEP` | keep waiting after a transfer |
 | `WINDOW` | (Shell) open its own window, as from Workbench: for an installer that runs it |
+| `ASK` | (Shell) ask where the game goes; from Workbench and with `WINDOW` it always asks |
+| `NOASK` | don't ask: take the manifest's drawer |
 
-Without `DEST`, v4recv takes the drawer from the manifest (e.g. `Games:WarWind`), but never on a
-system volume. The volume has to exist.
+With `DEST` it never asks. Without `DEST` and without asking, it takes the manifest's drawer
+(e.g. `Games:WarWind`), but never on a system volume; the volume has to exist.
 
 ## Speed
 
