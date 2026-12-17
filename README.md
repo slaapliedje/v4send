@@ -15,6 +15,22 @@ Each game is described by a small text file, a **manifest**: where the stores in
 files the Amiga port needs, which parts are optional (the films, say) and the default drawer on
 the Amiga. v4send and v4recv know nothing about any game; a port ships its own manifests.
 
+## Install
+
+From the [releases](https://github.com/slaapliedje/v4send/releases):
+
+- **Vampire:** unpack `v4recv-VERSION-amiga.zip` (UnZip comes with ApolloOS) anywhere, for
+  example SYS:Tools. It needs a TCP/IP stack (bsdsocket.library).
+- **Linux:** unpack `v4send-VERSION-linux-x86_64.tar.gz` and run `v4send/v4send`.
+- **Windows:** unpack `v4send-VERSION-windows-x86_64.zip` and run `v4send\v4send.exe` from a
+  command prompt. Windows Firewall may ask the first time: allow it on private networks, so it can
+  find the Vampire.
+- **macOS:** unpack `v4send-VERSION-macos.zip` (Apple silicon and Intel). It is not signed: the
+  first time, run `xattr -d com.apple.quarantine v4send/v4send` or allow it in System Settings,
+  Privacy & Security.
+
+Keep the `manifests` folder next to the program (or name another with `--manifests`).
+
 ## Use
 
 On the Vampire, double-click **v4recv** (or run it in a Shell). It shows a six-digit code.
