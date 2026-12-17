@@ -5,7 +5,7 @@
 #   make test       a whole transfer between the two on this computer
 #   make dist       the archives: Linux, Windows, Amiga (dist-mac on a Mac)
 CC      ?= cc
-CFLAGS  ?= -O2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
+CFLAGS  ?= -O2 -D_FORTIFY_SOURCE=2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 B        = build
 VERSION  = 0.2
 COMMON   = common/vsock.c common/crc32.c

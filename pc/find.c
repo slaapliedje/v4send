@@ -173,7 +173,11 @@ static void hit(Hits *h, const char *dir, const char *store)
 #ifdef _WIN32
 	if (!GetFullPathNameA(dir, sizeof real, real, NULL)) snprintf(real, sizeof real, "%s", dir);
 #else
-	if (!realpath(dir, real)) snprintf(real, sizeof real, "%s", dir);
+	{                                                   /* realpath's own buffer: ours is shorter than PATH_MAX */
+		char *r = realpath(dir, NULL);
+		snprintf(real, sizeof real, "%s", r ? r : dir);
+		free(r);
+	}
 #endif
 	for (i = 0; i < h->n; i++) if (!strcmp(h->out[i].path, real)) return;
 	snprintf(h->out[h->n].path, FIND_PATH, "%s", real);
