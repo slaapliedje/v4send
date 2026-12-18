@@ -121,7 +121,10 @@ static void progress(double done, double total, double sent, long secs)
 		else snprintf(left, sizeof left, "  %lu s left", l);
 	}
 #ifdef AMIGA_OS
-	if (gui) { char t[96]; snprintf(t, sizeof t, "%s of %s MB   %lu KB/s %s", mb(done), mb(total), kbs, left); guiProgress(total > 0 ? (int)(done * 1000 / total) : 1000, t); return; }
+	if (gui) { char t[96];
+		if (sent > 0) snprintf(t, sizeof t, "%s of %s MB   %lu KB/s %s", mb(done), mb(total), kbs, done < total ? left : "");
+		else snprintf(t, sizeof t, "%s of %s MB   %s", mb(done), mb(total), done < total ? "checking what is already there" : "all of it was already there");
+		guiProgress(total > 0 ? (int)(done * 1000 / total) : 1000, t); return; }
 #endif
 	say("\r [%s] %3lu%%  %s of %s MB  %lu KB/s%s      ", bar, pct > 100 ? 100 : pct, mb(done), mb(total), kbs, left);
 }
@@ -490,6 +493,8 @@ static int session(vsock s, const char *peer, int *wrong)
 		join(path, sizeof path, dest, rel);
 		if (fileSize(path, &have) == 1 && have == size && !crcOf(path, &c) && c == want) {
 			vsPrintf(s, "HAVE"); kept++; done += size;
+			conPoll();
+			if (time(NULL) != shown) { shown = time(NULL); progress(done, bytes, sent, ts ? (long)(shown - ts) : 0); drawn = 1; }   /* checking a copy takes time too */
 			continue;
 		}
 		if (makeParents(dest, rel)) { vsPrintf(s, "NO cannot make a drawer for %s", rel); goto out; }
@@ -525,7 +530,7 @@ static int session(vsock s, const char *peer, int *wrong)
 	{
 		long secs = (long)(time(NULL) - t0);
 		vsPrintf(s, "BYE %lu %lu", got, kept);
-		if (got) { progress(nbad ? done : bytes, bytes, sent, ts ? (long)(time(NULL) - ts) : 0); say("\n"); }
+		if (got || drawn) { progress(nbad ? done : bytes, bytes, sent, ts ? (long)(time(NULL) - ts) : 0); say("\n"); }
 		if (nbad) say("%lu files were not kept: send again.\n", nbad);
 		say("Done: %lu files written, %lu already there, %s MB in %ld s.\n", got, kept, mb(done), secs);
 		if (secs > 0) say("(%lu KB a second)\n", (unsigned long)(done / 1024.0 / (double)secs));
