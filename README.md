@@ -62,9 +62,18 @@ v4recv's options (Shell arguments or tooltypes in its icon):
 | `WINDOW` | (Shell) open its own window, as from Workbench: for an installer that runs it |
 | `ASK` | (Shell) ask where the game goes; from Workbench and with `WINDOW` it always asks |
 | `NOASK` | don't ask: take the manifest's drawer |
+| `LIST` | name every file as it comes, as well as the progress bar |
+| `AUTOCLOSE` | close its window by itself when it is done (after an error it waits for Return) |
 
 With `DEST` it never asks. Without `DEST` and without asking, it takes the manifest's drawer
 (e.g. `Games:WarWind`), but never on a system volume; the volume has to exist.
+
+Before anything is sent v4recv checks the room on the volume, counting what is already in the
+drawer (that is not sent again), and refuses with a message on both sides if it cannot fit.
+
+It ends with a return code an installer can test: **0** the files are there, **5** stopped or
+cancelled by the person (Ctrl-C, Cancel in the requester), **20** it could not be done (no room,
+files that would not write, three wrong codes, no network).
 
 ## Speed
 

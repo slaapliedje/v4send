@@ -50,6 +50,7 @@ static const char version[] __attribute__((used)) = "$VER: v4recv " V4_VERSION "
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <dirent.h>
 #include <unistd.h>
 #endif
 
@@ -61,7 +62,7 @@ static clock_t tNet, tCrc, tWrite;
 #define TIME(acc, stmt) stmt
 #endif
 
-static struct { char dest[V4_PATH], code[16], name[64]; int port, keep, fixed, ask; } opt;
+static struct { char dest[V4_PATH], code[16], name[64]; int port, keep, fixed, ask, list, autoclose; } opt;
 static unsigned char *buf;
 
 /* ---- saying things: the Shell, or a console window when started from Workbench ---- */
@@ -92,6 +93,25 @@ static const char *mb(double bytes)
 	k = (k + 1) & 3;
 	snprintf(b[k], sizeof b[k], "%lu.%lu", tenths / 10, tenths % 10);
 	return b[k];
+}
+
+/* One line, drawn over itself: a bar, how much has come, how fast, how long still. Whole numbers only. */
+static void progress(double done, double total, double sent, long secs)
+{
+	char bar[25];
+	int i, fill = total > 0 ? (int)(done * 24 / total) : 24;
+	unsigned long pct = total > 0 ? (unsigned long)(done * 100 / total) : 100;
+	unsigned long kbs = secs > 0 ? (unsigned long)(sent / 1024 / (double)secs) : 0;
+	char left[40] = "";
+	if (fill > 24) fill = 24;
+	for (i = 0; i < 24; i++) bar[i] = i < fill ? '#' : '-';
+	bar[24] = 0;
+	if (kbs > 0 && secs >= 3) {
+		unsigned long l = (unsigned long)((total - done) / 1024 / (double)kbs);
+		if (l >= 90) snprintf(left, sizeof left, "  %lu min left", (l + 30) / 60);
+		else snprintf(left, sizeof left, "  %lu s left", l);
+	}
+	say("\r [%s] %3lu%%  %s of %s MB  %lu KB/s%s      ", bar, pct > 100 ? 100 : pct, mb(done), mb(total), kbs, left);
 }
 
 /* ---- the file system ---- */
@@ -147,6 +167,27 @@ static double freeBytes(const char *p)
 	UnLock(l);
 	return r;
 }
+static double treeBytes(const char *p)                  /* the files under a drawer, added up */
+{
+	BPTR l = Lock((CONST_STRPTR)p, ACCESS_READ);
+	struct FileInfoBlock *f;
+	double sum = 0;
+	if (!l) return 0;
+	if ((f = AllocDosObject(DOS_FIB, NULL))) {
+		if (Examine(l, f) && f->fib_DirEntryType > 0)
+			while (ExNext(l, f)) {
+				if (f->fib_DirEntryType > 0) {
+					char sub[V4_PATH + 120];
+					size_t k = strlen(p);
+					snprintf(sub, sizeof sub, "%s%s%s", p, k && (p[k - 1] == ':' || p[k - 1] == '/') ? "" : "/", (char *)f->fib_FileName);
+					sum += treeBytes(sub);
+				} else sum += (double)(unsigned long)f->fib_Size;
+			}
+		FreeDosObject(DOS_FIB, f);
+	}
+	UnLock(l);
+	return sum;
+}
 static int renameFile(const char *from, const char *to)
 {
 	DeleteFile((CONST_STRPTR)to);
@@ -163,7 +204,25 @@ static int fileSize(const char *p, unsigned long *size)
 	return S_ISDIR(s.st_mode) ? 2 : 1;
 }
 static int makeDir(const char *p) { return fileSize(p, NULL) == 2 || !mkdir(p, 0755) ? 0 : -1; }
-static double freeBytes(const char *p) { struct statvfs v; return statvfs(p, &v) ? -1 : (double)v.f_bavail * (double)v.f_frsize; }
+static double freeBytes(const char *p) { struct statvfs v; if (getenv("V4RECV_TEST_FREE_KB")) return atof(getenv("V4RECV_TEST_FREE_KB")) * 1024;   /* for the tests */
+	return statvfs(p, &v) ? -1 : (double)v.f_bavail * (double)v.f_frsize; }
+static double treeBytes(const char *p)
+{
+	DIR *d = opendir(p);
+	struct dirent *e;
+	double sum = 0;
+	if (!d) return 0;
+	while ((e = readdir(d))) {
+		char sub[V4_PATH + 300];
+		struct stat st;
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+		snprintf(sub, sizeof sub, "%s/%s", p, e->d_name);
+		if (stat(sub, &st)) continue;
+		sum += S_ISDIR(st.st_mode) ? treeBytes(sub) : (double)st.st_size;
+	}
+	closedir(d);
+	return sum;
+}
 static int renameFile(const char *from, const char *to) { return rename(from, to); }
 static void removeFile(const char *p) { remove(p); }
 static const char *dosWhy(void) { return strerror(errno); }
@@ -324,14 +383,16 @@ static int askDrawer(const char *game, const char *want, char *out, size_t n)
 }
 
 /* ---- one connection: the code, the drawer, the files ---- */
+/* 1 all of it came; 0 it did not, and the PC may try again; 2 cancelled here; 3 it cannot be done (no room, files not kept) */
 static int session(vsock s, const char *peer, int *wrong)
 {
 	VsReader *r = malloc(sizeof *r);
 	char line[V4_LINE], dest[V4_PATH] = "", why[200], game[128] = "";
-	unsigned long nfiles = 0, got = 0, kept = 0, kb = 0;
-	double bytes = 0, done = 0;
-	time_t t0 = time(NULL);
-	int ok = 0;
+	unsigned long nfiles = 0, got = 0, kept = 0, kb = 0, nbad = 0;
+	double bytes = 0, done = 0, sent = 0, room = -1;
+	time_t t0 = time(NULL), ts = 0, shown = 0;
+	int ok = 0, drawn = 0;
+	char noRoom[160] = "";
 	if (!r) return 0;
 	vsReader(r, s);
 	vsPrintf(s, "V4RECV %d %s", V4_PROTO, opt.name);
@@ -353,14 +414,18 @@ static int session(vsock s, const char *peer, int *wrong)
 				say("Choose where %s goes, in the requester.\n", game[0] ? game : "it");
 				vsPrintf(s, "ASKING");                  /* the PC waits for the person here */
 				a = askDrawer(game, line + 5, dest, sizeof dest);
-				if (a == 1) { vsPrintf(s, "NO cancelled on the Vampire"); say("Cancelled.\n"); goto out; }
+				if (a == 1) { vsPrintf(s, "NO cancelled on the Vampire"); say("Cancelled.\n"); ok = 2; goto out; }
 			}
 			if (!opt.fixed && a && destFromPc(line + 5, dest, sizeof dest, why, sizeof why)) { vsPrintf(s, "NO %s", why); say("Not sent: %s\n", why); goto out; }
 			if (makeAll(dest)) { vsPrintf(s, "NO cannot make the drawer %s: %s", dest, dosWhy()); say("Cannot make the drawer %s: %s\n", dest, dosWhy()); goto out; }
-			{ double fr = freeBytes(dest); vsPrintf(s, "DEST %ld %s", fr < 0 ? -1L : (long)(fr / 1024 > 2147483647.0 ? 2147483647.0 : fr / 1024), dest); }   /* in KB */
+			{ double fr = room = freeBytes(dest); vsPrintf(s, "DEST %ld %s", fr < 0 ? -1L : (long)(fr / 1024 > 2147483647.0 ? 2147483647.0 : fr / 1024), dest); }   /* in KB */
 		} else if (sscanf(line, "TOTAL %lu %lu", &nfiles, &kb) == 2) {   /* the size in KB */
 			bytes = (double)kb * 1024;
 			if (!dest[0]) { vsPrintf(s, "NO DEST first"); goto out; }
+			if (room >= 0 && room < bytes) {            /* what is there already is not sent again: count it as room */
+				double there = treeBytes(dest);
+				if (room + there < bytes) snprintf(noRoom, sizeof noRoom, "not enough room in %.60s: %s MB more are needed", dest, mb(bytes - room - there));
+			}
 			break;
 		}
 		else { vsPrintf(s, "NO what is \"%.40s\"?", line); goto out; }
@@ -374,6 +439,7 @@ static int session(vsock s, const char *peer, int *wrong)
 		WFile f;
 		int bad = 0;
 		if (vsLine(r, line, sizeof line, V4_WAIT) <= 0) { say("lost the PC: %s\n", vsWhy()); goto out; }
+		if (noRoom[0]) { vsPrintf(s, "NO %s", noRoom); say("Not sent: %s.\n", noRoom); ok = 3; goto out; }
 		if (!strcmp(line, "END")) break;
 		if (sscanf(line, "FILE %lu %x %511[^\n]", &size, &want, rel) != 3) { vsPrintf(s, "NO what is \"%.40s\"?", line); goto out; }
 		if (!safeRel(rel)) { vsPrintf(s, "NO not a path it will write: %.200s", rel); say("Refused the path %s\n", rel); goto out; }
@@ -385,7 +451,9 @@ static int session(vsock s, const char *peer, int *wrong)
 		if (makeParents(dest, rel)) { vsPrintf(s, "NO cannot make a drawer for %s", rel); goto out; }
 		join(tmp, sizeof tmp, dest, "v4recv.part");
 		vsPrintf(s, "SEND");
-		say("  %s (%s MB)\n", rel, mb((double)size));
+		if (opt.list) say("%s  %s (%s MB)\n", drawn ? "\n" : "", rel, mb((double)size));
+		drawn = 0;
+		if (!ts) ts = time(NULL);
 		f = wOpen(tmp, 1);
 		if (f == W_NONE) { bad = 1; snprintf(why, sizeof why, "cannot write %s: %s", tmp, dosWhy()); }
 		c = 0;
@@ -399,25 +467,28 @@ static int session(vsock s, const char *peer, int *wrong)
 			}
 			TIME(tCrc, c = crc32Add(c, buf, (unsigned long)k));
 			{ long w_ = 0; if (f != W_NONE && !bad) TIME(tWrite, w_ = wWrite(f, buf, k)); if (f != W_NONE && !bad && w_ != k) { bad = 1; snprintf(why, sizeof why, "writing %s failed (disk full?)", rel); } }
-			left -= (unsigned long)k; done += k;
+			left -= (unsigned long)k; done += k; sent += k;
+			if (time(NULL) != shown) { shown = time(NULL); progress(done, bytes, sent, (long)(shown - ts)); drawn = 1; }
 		}
 		if (f != W_NONE && wClose(f) && !bad) { bad = 1; snprintf(why, sizeof why, "writing %s failed (disk full?)", rel); }
 		if (!bad && c != want) { bad = 1; snprintf(why, sizeof why, "%s came wrong (CRC %08lx, not %08x)", rel, (unsigned long)c, want); }
 		if (!bad && renameFile(tmp, path)) { bad = 1; snprintf(why, sizeof why, "cannot name it %s: %s", path, dosWhy()); }
-		if (bad) { removeFile(tmp); vsPrintf(s, "BAD %s", why); say("  %s\n", why); continue; }
+		if (bad) { removeFile(tmp); vsPrintf(s, "BAD %s", why); say("%s  %s\n", drawn ? "\n" : "", why); drawn = 0; nbad++; continue; }
 		vsPrintf(s, "DONE");
 		got++;
 	}
 	{
 		long secs = (long)(time(NULL) - t0);
 		vsPrintf(s, "BYE %lu %lu", got, kept);
+		if (got) { progress(nbad ? done : bytes, bytes, sent, ts ? (long)(time(NULL) - ts) : 0); say("\n"); }
+		if (nbad) say("%lu files were not kept: send again.\n", nbad);
 		say("Done: %lu files written, %lu already there, %s MB in %ld s.\n", got, kept, mb(done), secs);
 		if (secs > 0) say("(%lu KB a second)\n", (unsigned long)(done / 1024.0 / (double)secs));
 #ifdef V4_TIMING
 		say("time: network %lu ms, CRC %lu ms, writing %lu ms (clock %lu a second)\n", (unsigned long)(tNet * 1000 / CLOCKS_PER_SEC), (unsigned long)(tCrc * 1000 / CLOCKS_PER_SEC), (unsigned long)(tWrite * 1000 / CLOCKS_PER_SEC), (unsigned long)CLOCKS_PER_SEC);
 #endif
 	}
-	ok = 1;
+	ok = nbad ? 3 : 1;
 out:
 	free(r);
 	return ok;
@@ -439,6 +510,8 @@ static void makeCode(void)
 }
 
 #ifdef AMIGA_OS
+#define CON_STAYS "CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT"
+#define CON_GOES  "CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE"   /* AUTOCLOSE: it shuts when v4recv ends */
 static void readOptions(int argc, char **argv)
 {
 	(void)argv;
@@ -454,21 +527,24 @@ static void readOptions(int argc, char **argv)
 			if ((v = FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"PORT"))) opt.port = atoi((char *)v);
 			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"KEEP")) opt.keep = 1;
 			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"NOASK")) opt.ask = -1;
+			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"LIST")) opt.list = 1;
+			if (FindToolType((CONST_STRPTR *)d->do_ToolTypes, (CONST_STRPTR)"AUTOCLOSE")) opt.autoclose = 1;
 			FreeDiskObject(d);
 		}
 		CurrentDir(old);
-		con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+		con = Open((CONST_STRPTR)(opt.autoclose ? CON_GOES : CON_STAYS), MODE_NEWFILE);
 		opt.ask = opt.ask < 0 ? 0 : 1;                  /* someone double-clicked it: ask them */
 	} else {
-		LONG a[8] = { 0 };
-		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S,WINDOW/S,NOASK/S,ASK/S", a, NULL);
-		if (!rd) { PrintFault(IoErr(), (CONST_STRPTR)"v4recv"); exit(10); }
+		LONG a[10] = { 0 };
+		struct RDArgs *rd = ReadArgs((CONST_STRPTR)"DEST,CODE/K,NAME/K,PORT/N/K,KEEP/S,WINDOW/S,NOASK/S,ASK/S,LIST/S,AUTOCLOSE/S", a, NULL);
+		if (!rd) { PrintFault(IoErr(), (CONST_STRPTR)"v4recv"); exit(20); }
 		if (a[0]) { snprintf(opt.dest, sizeof opt.dest, "%s", (char *)a[0]); opt.fixed = 1; }
 		if (a[1]) snprintf(opt.code, sizeof opt.code, "%s", (char *)a[1]);
 		if (a[2]) snprintf(opt.name, sizeof opt.name, "%s", (char *)a[2]);
 		if (a[3]) opt.port = (int)*(LONG *)a[3];
 		opt.keep = a[4] != 0;
-		if (a[5]) con = Open((CONST_STRPTR)"CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+		opt.list = a[8] != 0; opt.autoclose = a[9] != 0;
+		if (a[5]) con = Open((CONST_STRPTR)(opt.autoclose ? CON_GOES : CON_STAYS), MODE_NEWFILE);
 		opt.ask = !a[6] && (a[5] || a[7]);              /* not IsInteractive(): over rsh it says yes */
 		FreeArgs(rd);
 	}
@@ -485,7 +561,8 @@ static void readOptions(int argc, char **argv)
 		else if (!strcmp(argv[i], "--port") && i + 1 < argc) opt.port = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--keep")) opt.keep = 1;
 		else if (!strcmp(argv[i], "--ask")) opt.ask = 1;
-		else { fprintf(stderr, "usage: v4recv [--dest DIR [--fixed]] [--code N] [--name TEXT] [--port N] [--keep] [--ask]\n"); exit(2); }
+		else if (!strcmp(argv[i], "--list")) opt.list = 1;
+		else { fprintf(stderr, "usage: v4recv [--dest DIR [--fixed]] [--code N] [--name TEXT] [--port N] [--keep] [--ask] [--list]\n"); exit(2); }
 	}
 }
 #endif
@@ -524,9 +601,12 @@ int main(int argc, char **argv)
 			char peer[32];
 			vsock s = vsAccept(tcp, peer, sizeof peer);
 			if (s == VS_BAD) continue;
-			if (session(s, peer, &wrong) && !opt.keep) { vsClose(s); break; }
+			int r = session(s, peer, &wrong);
 			vsClose(s);
-			if (wrong >= 3) { say("Three wrong codes: stopped.\n"); rc = 10; break; }
+			if (r == 2) { rc = 5; break; }
+			if (r == 3) { rc = 20; break; }
+			if (r == 1 && !opt.keep) break;
+			if (wrong >= 3) { say("Three wrong codes: stopped.\n"); rc = 20; break; }
 			if (vsStopped()) { say("Stopped.\n"); rc = 5; break; }
 		}
 	}
@@ -534,6 +614,10 @@ int main(int argc, char **argv)
 end:
 	free(buf);
 #ifdef AMIGA_OS
+	if (con && opt.autoclose) {                         /* the window goes with us: leave time to read it */
+		if (rc == 20) { char b[8]; say("\nPress Return to close this window.\n"); Read(con, b, sizeof b); }
+		else if (rc == 0) Delay(100);
+	}
 	if (con) Close(con);
 	if (IconBase) CloseLibrary(IconBase);
 #endif

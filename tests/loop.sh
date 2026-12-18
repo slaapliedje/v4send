@@ -30,8 +30,11 @@ M
 
 recv
 "$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send1.log" 2>&1
-r=$?; stop
+r=$?; wait $RPID; rr=$?
 G="$T/out/Games/TestGame"
+[ $rr = 0 ] && ok "v4recv ends with 0 after a transfer" || no "v4recv ends with 0 after a transfer (exit $rr)"
+grep -q '\[####.*100%' "$T/recv.log" && ok "a progress bar is shown, to 100%" || { no "a progress bar is shown"; cat "$T/recv.log"; }
+! grep -q 'RES.000' "$T/recv.log" && ok "the files are not listed unless asked" || no "the files are not listed unless asked"
 [ $r = 0 ] && ok "a transfer ends well" || { no "a transfer ends well (exit $r)"; cat "$T/send1.log" "$T/recv.log"; }
 same=1; for f in GAME.EXE DATA/RES.000 DATA/SUB/MAP.LVL DATA/EMPTY.DAT; do cmp -s "$T/game/$f" "$G/$f" || same=0; done
 [ $same = 1 ] && ok "the files arrive byte for byte, in Games:TestGame" || no "the files arrive byte for byte"
@@ -118,6 +121,19 @@ grep -q 'not run: --dry-run' "$T/send9.log" && [ ! -e "$T/cache2/v4send/conv" ] 
 printf 'exit 3\n' > "$T/port/conv.sh"; recv
 XDG_CACHE_HOME="$T/cache3" "$B/v4send" --from "$T/Bob's game" --to 127.0.0.1:$PORT --code 424242 "$T/port/conv.manifest" > "$T/send10.log" 2>&1; r=$?; stop
 [ $r != 0 ] && grep -q 'nothing sent' "$T/send10.log" && [ ! -e "$T/out/Games/Conv/data/EXTRA.TXT.part" ] && ok "a converter that fails stops it before anything is sent" || { no "a converter that fails stops it"; cat "$T/send10.log"; }
+
+# no room: refused before a byte of a file is sent, both sides say so, v4recv ends with 20
+mkdir -p "$T/small"
+V4RECV_TEST_FREE_KB=100 "$B/v4recv" --dest "$T/small" --code 424242 --port $PORT > "$T/recv.log" 2>&1 & RPID=$!
+i=0; while ! grep -q 'The code' "$T/recv.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send11.log" 2>&1; r=$?; wait $RPID; rr=$?
+[ $r != 0 ] && [ $rr = 20 ] && grep -q 'not enough room' "$T/send11.log" && grep -q 'not enough room' "$T/recv.log" && [ -z "$(find "$T/small" -type f)" ] \
+	&& ok "too little room: refused before any file, v4recv ends with 20" || { no "too little room is refused (v4send $r, v4recv $rr)"; cat "$T/send11.log" "$T/recv.log"; }
+# ... but what is there already counts: the same game sent again into a full disk is fine
+V4RECV_TEST_FREE_KB=100 "$B/v4recv" --dest "$T/out" --code 424242 --port $PORT --list > "$T/recv.log" 2>&1 & RPID=$!
+i=0; while ! grep -q 'The code' "$T/recv.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send12.log" 2>&1; r=$?; wait $RPID; rr=$?
+[ $r = 0 ] && [ $rr = 0 ] && ok "files already there count as room" || { no "files already there count as room (v4send $r, v4recv $rr)"; cat "$T/send12.log" "$T/recv.log"; }
 
 [ $fails = 0 ] && rm -rf "$T" || echo "(left in $T)"
 echo "loop: $fails failed"
