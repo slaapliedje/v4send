@@ -98,3 +98,8 @@ v4recv is a plain AmigaOS program (2.04 and up) that needs a TCP/IP stack provid
 Intuition and GadTools; the picture needs `cybergraphics.library` and a screen with more than 256
 colours, and is left out otherwise. Nothing in it is specific to the Vampire. It is built for the
 68020 and up with an FPU (`-m68060 -mhard-float`).
+
+Tested (0.3, V4SA, core 12846): CoffinOS r65 (AmigaOS 3.x, 800x600) and ApolloOS R9.5 (AROS,
+1280x720, AROSTCP): window, picture, drawer requester, Stop, close gadget and return codes behave
+the same on both. On ApolloOS the drawer requester also shows a File field (ignore it), and 210 MB
+took 128 s against 66 s on CoffinOS.
