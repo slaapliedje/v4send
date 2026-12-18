@@ -122,6 +122,22 @@ printf 'exit 3\n' > "$T/port/conv.sh"; recv
 XDG_CACHE_HOME="$T/cache3" "$B/v4send" --from "$T/Bob's game" --to 127.0.0.1:$PORT --code 424242 "$T/port/conv.manifest" > "$T/send10.log" 2>&1; r=$?; stop
 [ $r != 0 ] && grep -q 'nothing sent' "$T/send10.log" && [ ! -e "$T/out/Games/Conv/data/EXTRA.TXT.part" ] && ok "a converter that fails stops it before anything is sent" || { no "a converter that fails stops it"; cat "$T/send10.log"; }
 
+# a picture for v4recv's window: the manifest's own, sent as it is when it fits, made smaller when not
+printf 'P6\n40 20\n255\n' > "$T/man/logo.ppm"; head -c 2400 /dev/urandom >> "$T/man/logo.ppm"
+printf 'banner  logo.ppm\n' >> "$T/man/testgame.manifest"
+V4RECV_TEST_BANNER="$T/got.ppm" "$B/v4recv" --dest "$T/out" --code 424242 --port $PORT > "$T/recv.log" 2>&1 & RPID=$!
+i=0; while ! grep -q 'The code' "$T/recv.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send13.log" 2>&1; r=$?; wait $RPID
+[ $r = 0 ] && cmp -s "$T/man/logo.ppm" "$T/got.ppm" && ok "a manifest's picture is shown on the other side" || { no "a manifest's picture is shown (exit $r)"; cat "$T/send13.log"; }
+printf 'P6\n920 430\n255\n' > "$T/man/logo.ppm"; head -c 1186800 /dev/zero | tr '\0' 'x' >> "$T/man/logo.ppm"; rm -f "$T/got.ppm"
+V4RECV_TEST_BANNER="$T/got.ppm" "$B/v4recv" --dest "$T/out" --code 424242 --port $PORT > "$T/recv.log" 2>&1 & RPID=$!
+i=0; while ! grep -q 'The code' "$T/recv.log" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send14.log" 2>&1; r=$?; wait $RPID
+[ $r = 0 ] && [ "$(head -c 15 "$T/got.ppm" | tr '\n' ' ')" = "P6 460 215 255 " ] && [ "$(tail -c 3 "$T/got.ppm")" = "xxx" ] && ok "a large picture is made to fit" || { no "a large picture is made to fit (exit $r)"; cat "$T/send14.log"; }
+recv
+"$B/v4send" --manifests "$T/man" --from "$T/game" --to 127.0.0.1:$PORT --code 424242 testgame > "$T/send15.log" 2>&1; r=$?; stop
+[ $r = 0 ] && ! grep -q 'Showing' "$T/send15.log" && ok "no picture is sent to a v4recv without a window" || { no "no picture without a window (exit $r)"; cat "$T/send15.log"; }
+
 # no room: refused before a byte of a file is sent, both sides say so, v4recv ends with 20
 mkdir -p "$T/small"
 V4RECV_TEST_FREE_KB=100 "$B/v4recv" --dest "$T/small" --code 424242 --port $PORT > "$T/recv.log" 2>&1 & RPID=$!

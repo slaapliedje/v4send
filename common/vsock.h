@@ -30,6 +30,10 @@ void vsClose(vsock s);
 const char *vsAddr(uint32_t a);                     /* dotted; a static buffer */
 uint32_t vsResolve(const char *host);               /* host order, 0 unknown */
 uint32_t vsMyAddr(void);                            /* this machine's own address (the Amiga), 0 unknown */
+#if defined(__amigaos__) || defined(__AMIGA__)
+extern unsigned long vsExtraSig;                       /* signals that also wake a wait (a window's), and what answers them */
+extern void (*vsExtraFn)(void);
+#endif
 int vsStopped(void);                                /* 1 the user asked to stop (Amiga: Ctrl-C) */
 
 /* A line and byte reader over a socket. */

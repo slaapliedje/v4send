@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "vsock.h"
+#include <signal.h>
 
 #if defined(__amigaos__) || defined(__AMIGA__)
 #define VS_AMIGA 1
@@ -91,9 +92,16 @@ int vsInit(void)
 	if (!done && WSAStartup(MAKEWORD(2, 2), &d)) { snprintf(why, sizeof why, "Winsock did not start"); return -1; }
 	done = 1;
 #endif
+#if !defined(VS_AMIGA) && !defined(_WIN32)
+	signal(SIGPIPE, SIG_IGN);                           /* the other side going away is an error to report, not a silent end */
+#endif
 	return 0;
 }
 
+#ifdef VS_AMIGA
+unsigned long vsExtraSig;
+void (*vsExtraFn)(void);
+#endif
 int vsStopped(void)
 {
 #ifdef VS_AMIGA
@@ -192,10 +200,16 @@ int vsWait(vsock a, vsock b, int ms)
 	if (b != VS_BAD) { FD_SET(b, &r); if (b > top || top == VS_BAD) top = b; }
 	tv.tv_sec = ms / 1000; tv.tv_usec = (ms % 1000) * 1000;
 #ifdef VS_AMIGA
-	{
-		ULONG sig = SIGBREAKF_CTRL_C;
-		n = WaitSelect(top + 1, &r, NULL, NULL, &tv, &sig);
-		if (sig & SIGBREAKF_CTRL_C) { stopped = 1; snprintf(why, sizeof why, "stopped (Ctrl-C)"); return -1; }
+	for (;;) {                                          /* a window's message wakes it too: answered, then it waits again */
+		ULONG sig = SIGBREAKF_CTRL_C | vsExtraSig;
+		fd_set r2 = r;
+		struct timeval t2 = tv;
+		n = WaitSelect(top + 1, &r2, NULL, NULL, &t2, &sig);
+		if ((sig & vsExtraSig) && vsExtraFn) vsExtraFn();
+		if ((sig & SIGBREAKF_CTRL_C) || vsStopped()) { stopped = 1; snprintf(why, sizeof why, "stopped"); return -1; }
+		if (n <= 0 && (sig & vsExtraSig)) continue;
+		r = r2;
+		break;
 	}
 #else
 	n = select((int)top + 1, &r, NULL, NULL, &tv);

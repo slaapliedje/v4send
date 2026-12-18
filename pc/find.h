@@ -10,6 +10,7 @@ typedef struct {
 	int nneed, nfolder, nsteam, ngog;
 	struct { char path[256]; int isOption; char name[32], about[160]; } item[64];
 	int nitem;
+	char banner[256];                                   /* a picture for v4recv's window: {here}/logo.png, {out}/banner.ppm */
 	char prepare[512], here[FIND_PATH];                  /* a command run on this computer first; the manifest's folder */
 	struct { char name[32], args[256]; } prepIf[16];     /* arguments added to it when an option is taken */
 	int nprepIf;

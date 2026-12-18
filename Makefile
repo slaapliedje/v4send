@@ -7,9 +7,9 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -D_FORTIFY_SOURCE=2 -Wall -Wextra -Wno-format-truncation -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 B        = build
-VERSION  = 0.2.1
+VERSION  = 0.3
 COMMON   = common/vsock.c common/crc32.c
-HDRS     = common/vsock.h common/crc32.h common/proto.h pc/find.h
+HDRS     = common/vsock.h common/crc32.h common/proto.h pc/find.h pc/art.h pc/image.h
 
 # The Amiga build: never -m68080 (gcc's 080 opcodes trap on the V4's cores); -fbbb=- always.
 AMIGACC     ?= m68k-amigaos-gcc
@@ -21,15 +21,15 @@ all: $(B)/v4send $(B)/v4recv
 $(B):
 	mkdir -p $(B) $(B)/amiga $(B)/win
 
-$(B)/v4send: pc/v4send.c pc/find.c $(COMMON) $(HDRS) | $(B)
-	$(CC) $(CFLAGS) -o $@ pc/v4send.c pc/find.c $(COMMON)
+$(B)/v4send: pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -o $@ pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON) -lm
 
 $(B)/v4recv: amiga/v4recv.c $(COMMON) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -o $@ amiga/v4recv.c $(COMMON)
 
 amiga: $(B)/amiga/v4recv
-$(B)/amiga/v4recv: amiga/v4recv.c $(COMMON) $(HDRS) | $(B)
-	$(AMIGACC) $(AMIGACFLAGS) -o $@ amiga/v4recv.c $(COMMON) -Wl,-Map,$@.map
+$(B)/amiga/v4recv: amiga/v4recv.c amiga/gui.c amiga/gui.h $(COMMON) $(HDRS) | $(B)
+	$(AMIGACC) $(AMIGACFLAGS) -o $@ amiga/v4recv.c amiga/gui.c $(COMMON) -Wl,-Map,$@.map
 	@if $(AMIGACC:gcc=objdump) -d $@ | grep -E 'btst #-[0-9]+,-?[0-9]+\((a5|a7|sp)\)'; then echo "miscompiled btst found"; exit 1; fi
 	@if grep -q '__divsf3\|__mulsf3\|__adddf3' $@.map; then echo "soft floats linked in: -mhard-float did not take"; exit 1; fi
 
@@ -37,8 +37,8 @@ $(B)/mkicon: tools/mkicon.c tools/amigaicon.c tools/amigaicon.h | $(B)
 	$(CC) $(CFLAGS) -o $@ tools/mkicon.c tools/amigaicon.c
 
 win: $(B)/win/v4send.exe
-$(B)/win/v4send.exe: pc/v4send.c pc/find.c $(COMMON) $(HDRS) | $(B)
-	$(WINCC) -O2 -Wall -Wno-format-truncation -std=c99 -o $@ pc/v4send.c pc/find.c $(COMMON) -lws2_32 -ladvapi32 -static
+$(B)/win/v4send.exe: pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON) $(HDRS) | $(B)
+	$(WINCC) -O2 -Wall -Wno-format-truncation -std=c99 -o $@ pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON) -lws2_32 -ladvapi32 -static
 
 test: $(B)/v4send $(B)/v4recv
 	tests/loop.sh
@@ -57,7 +57,7 @@ dist-win: $(B)/win/v4send.exe
 
 # The Mac's: one program for Apple silicon and Intel.
 dist-mac: | $(B)
-	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o $(B)/v4send-mac pc/v4send.c pc/find.c $(COMMON)
+	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o $(B)/v4send-mac pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON)
 	rm -rf $(DIST)/mac && mkdir -p $(DIST)/mac/v4send
 	cp $(B)/v4send-mac $(DIST)/mac/v4send/v4send && cp README.md COPYING $(DIST)/mac/v4send/
 	cd $(DIST)/mac && rm -f ../v4send-$(VERSION)-macos.zip && zip -qr ../v4send-$(VERSION)-macos.zip v4send

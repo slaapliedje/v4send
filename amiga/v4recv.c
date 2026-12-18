@@ -45,7 +45,8 @@
 #include <hardware/custom.h>
 extern struct WBStartup *_WBenchMsg;
 struct Library *IconBase;
-static const char version[] __attribute__((used)) = "$VER: v4recv " V4_VERSION " (17.12.2026)";
+#include "gui.h"
+static const char version[] __attribute__((used)) = "$VER: v4recv " V4_VERSION " (18.12.2026)";
 #else
 #include <errno.h>
 #include <sys/stat.h>
@@ -68,6 +69,13 @@ static unsigned char *buf;
 /* ---- saying things: the Shell, or a console window when started from Workbench ---- */
 #ifdef AMIGA_OS
 static BPTR con;
+static int gui;                                         /* its own window is open: everything is shown there */
+static void conPoll(void)                               /* Stop or the close gadget means stop, like Ctrl-C */
+{
+	if (gui && guiPoll()) Signal(FindTask(NULL), SIGBREAKF_CTRL_C);
+}
+#else
+#define conPoll()
 #endif
 static void say(const char *fmt, ...)
 {
@@ -78,6 +86,7 @@ static void say(const char *fmt, ...)
 	if (n < 0) return;
 	if (n >= (int)sizeof b) n = sizeof b - 1;
 #ifdef AMIGA_OS
+	if (gui) { guiSay(b); return; }
 	Write(con ? con : Output(), b, n);
 #else
 	fwrite(b, 1, (size_t)n, stdout); fflush(stdout);
@@ -111,6 +120,9 @@ static void progress(double done, double total, double sent, long secs)
 		if (l >= 90) snprintf(left, sizeof left, "  %lu min left", (l + 30) / 60);
 		else snprintf(left, sizeof left, "  %lu s left", l);
 	}
+#ifdef AMIGA_OS
+	if (gui) { char t[96]; snprintf(t, sizeof t, "%s of %s MB   %lu KB/s %s", mb(done), mb(total), kbs, left); guiProgress(total > 0 ? (int)(done * 1000 / total) : 1000, t); return; }
+#endif
 	say("\r [%s] %3lu%%  %s of %s MB  %lu KB/s%s      ", bar, pct > 100 ? 100 : pct, mb(done), mb(total), kbs, left);
 }
 
@@ -383,11 +395,33 @@ static int askDrawer(const char *game, const char *want, char *out, size_t n)
 }
 
 /* ---- one connection: the code, the drawer, the files ---- */
+static int bannerRoom(int *w, int *h)                   /* 1 a picture can be shown, and how large */
+{
+#ifdef AMIGA_OS
+	return gui && guiWantsBanner(w, h);
+#else
+	if (!getenv("V4RECV_TEST_BANNER")) return 0;        /* the tests: it is written there as a PPM */
+	*w = 460; *h = 215;
+	return 1;
+#endif
+}
+static void showBanner(unsigned char *rgb, int w, int h)
+{
+#ifdef AMIGA_OS
+	guiBanner(rgb, w, h);
+#else
+	FILE *f = fopen(getenv("V4RECV_TEST_BANNER"), "wb");
+	if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(rgb, 3, (size_t)w * h, f); fclose(f); }
+	free(rgb);
+#endif
+}
+
 /* 1 all of it came; 0 it did not, and the PC may try again; 2 cancelled here; 3 it cannot be done (no room, files not kept) */
 static int session(vsock s, const char *peer, int *wrong)
 {
 	VsReader *r = malloc(sizeof *r);
-	char line[V4_LINE], dest[V4_PATH] = "", why[200], game[128] = "";
+	char line[V4_LINE], dest[V4_PATH] = "", why[200], game[128] = "", more[16] = "";
+	int bw = 0, bh = 0;
 	unsigned long nfiles = 0, got = 0, kept = 0, kb = 0, nbad = 0;
 	double bytes = 0, done = 0, sent = 0, room = -1;
 	time_t t0 = time(NULL), ts = 0, shown = 0;
@@ -399,14 +433,24 @@ static int session(vsock s, const char *peer, int *wrong)
 	if (vsLine(r, line, sizeof line, 20000) <= 0) { say("%s went away: %s\n", peer, vsWhy()); goto out; }
 	{
 		int v; char code[32] = "";
-		if (sscanf(line, "HELLO %d %31s", &v, code) != 2 || v != V4_PROTO) { vsPrintf(s, "NO this is v4recv protocol %d", V4_PROTO); say("%s spoke another protocol: %.60s\n", peer, line); goto out; }
+		if (sscanf(line, "HELLO %d %31s %15s", &v, code, more) < 2 || v != V4_PROTO) { vsPrintf(s, "NO this is v4recv protocol %d", V4_PROTO); say("%s spoke another protocol: %.60s\n", peer, line); goto out; }
 		if (strcmp(code, opt.code)) { vsPrintf(s, "NO wrong code"); say("%s gave a wrong code.\n", peer); (*wrong)++; goto out; }
 	}
-	vsPrintf(s, "OK");
+	if (!strcmp(more, "banner") && bannerRoom(&bw, &bh)) vsPrintf(s, "OK banner %d %d", bw, bh);   /* a picture of the game may come */
+	else vsPrintf(s, "OK");
 	say("%s is connected.\n", peer);
 	for (;;) {                                          /* GAME and DEST, any order, then TOTAL */
 		if (vsLine(r, line, sizeof line, V4_WAIT) <= 0) { say("lost the PC: %s\n", vsWhy()); goto out; }
 		if (!strncmp(line, "GAME ", 5)) snprintf(game, sizeof game, "%s", line + 5);
+		else if (!strncmp(line, "BANNER ", 7)) {        /* W H, then W*H*3 bytes of RGB */
+			int w = 0, h = 0; long n, k = 0;
+			unsigned char *p;
+			if (sscanf(line + 7, "%d %d", &w, &h) != 2 || w < 1 || h < 1 || w > bw || h > bh) { vsPrintf(s, "NO a picture of %d x %d was not asked for", w, h); goto out; }
+			n = (long)w * h * 3;
+			if (!(p = malloc((size_t)n))) { vsPrintf(s, "NO out of memory"); goto out; }
+			while (k < n) { long g = vsBytes(r, p + k, n - k, V4_WAIT); if (g <= 0) { free(p); say("lost the PC: %s\n", vsWhy()); goto out; } k += g; }
+			showBanner(p, w, h);
+		}
 		else if (!strncmp(line, "DEST ", 5)) {
 			int a = 1;
 			if (opt.fixed) snprintf(dest, sizeof dest, "%s", opt.dest);
@@ -468,6 +512,7 @@ static int session(vsock s, const char *peer, int *wrong)
 			TIME(tCrc, c = crc32Add(c, buf, (unsigned long)k));
 			{ long w_ = 0; if (f != W_NONE && !bad) TIME(tWrite, w_ = wWrite(f, buf, k)); if (f != W_NONE && !bad && w_ != k) { bad = 1; snprintf(why, sizeof why, "writing %s failed (disk full?)", rel); } }
 			left -= (unsigned long)k; done += k; sent += k;
+			conPoll();
 			if (time(NULL) != shown) { shown = time(NULL); progress(done, bytes, sent, (long)(shown - ts)); drawn = 1; }
 		}
 		if (f != W_NONE && wClose(f) && !bad) { bad = 1; snprintf(why, sizeof why, "writing %s failed (disk full?)", rel); }
@@ -512,6 +557,11 @@ static void makeCode(void)
 #ifdef AMIGA_OS
 #define CON_STAYS "CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE/WAIT"
 #define CON_GOES  "CON:20/30/600/220/v4recv: game files from a PC/AUTO/CLOSE"   /* AUTOCLOSE: it shuts when v4recv ends */
+static void openWindow(void)                            /* its own window; a console if that will not open */
+{
+	if (!guiOpen()) { gui = 1; vsExtraSig = guiSignal(); vsExtraFn = conPoll; return; }
+	con = Open((CONST_STRPTR)(opt.autoclose ? CON_GOES : CON_STAYS), MODE_NEWFILE);
+}
 static void readOptions(int argc, char **argv)
 {
 	(void)argv;
@@ -532,7 +582,7 @@ static void readOptions(int argc, char **argv)
 			FreeDiskObject(d);
 		}
 		CurrentDir(old);
-		con = Open((CONST_STRPTR)(opt.autoclose ? CON_GOES : CON_STAYS), MODE_NEWFILE);
+		openWindow();
 		opt.ask = opt.ask < 0 ? 0 : 1;                  /* someone double-clicked it: ask them */
 	} else {
 		LONG a[10] = { 0 };
@@ -544,7 +594,7 @@ static void readOptions(int argc, char **argv)
 		if (a[3]) opt.port = (int)*(LONG *)a[3];
 		opt.keep = a[4] != 0;
 		opt.list = a[8] != 0; opt.autoclose = a[9] != 0;
-		if (a[5]) con = Open((CONST_STRPTR)(opt.autoclose ? CON_GOES : CON_STAYS), MODE_NEWFILE);
+		if (a[5]) openWindow();
 		opt.ask = !a[6] && (a[5] || a[7]);              /* not IsInteractive(): over rsh it says yes */
 		FreeArgs(rd);
 	}
@@ -584,14 +634,29 @@ int main(int argc, char **argv)
 	if ((tcp = vsListen(opt.port)) == VS_BAD) { say("v4recv: %s\n", vsWhy()); rc = 20; goto end; }
 	udp = vsUdp(opt.port);                              /* without it the PC has to be given this machine's address */
 	me = vsMyAddr();
+#ifdef AMIGA_OS
+	if (gui) {
+		char w[96] = "";
+		if (me) snprintf(w, sizeof w, "This machine is %s, port %d.", vsAddr(me), opt.port);
+		guiCode(opt.code, w);
+		say("v4recv %s: waiting for v4send on a PC.\n", V4_VERSION);
+	} else
+#endif
+	{
 	say("v4recv %s: waiting for v4send on a PC.\n\n", V4_VERSION);
 	say("    The code is:  %s\n\n", opt.code);
 	if (me) say("This machine is %s, port %d.\n", vsAddr(me), opt.port);
+	}
 	if (opt.fixed) say("Files go into %s.\n", opt.dest);
 	else if (opt.ask) say("You will be asked where the game goes.\n");
+#ifdef AMIGA_OS
+	if (!gui)
+#endif
 	say("Press Ctrl-C to stop.\n\n");
 	for (;;) {
-		int w = vsWait(tcp, udp, 1000);
+		int w;
+		conPoll();
+		w = vsWait(tcp, udp, 1000);
 		if (w < 0) { say("Stopped.\n"); rc = 5; break; }
 		if (w == 2) {                                   /* "who is waiting?" */
 			char m[64]; uint32_t from; int port, n = vsRecvFrom(udp, m, sizeof m - 1, &from, &port);
@@ -614,6 +679,7 @@ int main(int argc, char **argv)
 end:
 	free(buf);
 #ifdef AMIGA_OS
+	if (gui) { guiFinish(rc, opt.autoclose); gui = 0; guiClose(); }
 	if (con && opt.autoclose) {                         /* the window goes with us: leave time to read it */
 		if (rc == 20) { char b[8]; say("\nPress Return to close this window.\n"); Read(con, b, sizeof b); }
 		else if (rc == 0) Delay(100);

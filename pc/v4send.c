@@ -10,6 +10,7 @@
  *     --dry-run        the files it would send, and stop
  *     --port N         v4recv's port (47320)
  *     --manifests DIR  where the .manifest files are
+ *     --no-banner      send no picture of the game for v4recv's window
  *
  * A manifest with "prepare" has a command run here first (the port's own converter, given the
  * game's folder and a working folder kept between runs); what it leaves in the working folder is
@@ -21,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 #include "find.h"
+#include "art.h"
 #include "../common/vsock.h"
 #include "../common/crc32.h"
 #include "../common/proto.h"
@@ -42,7 +44,8 @@ static File *files;
 static int nfiles, capfiles;
 static double totalBytes;
 
-static struct { const char *to, *code, *from, *dest, *mdir; const char *with[16]; int nwith, list, dry, port; } opt;
+static struct { const char *to, *code, *from, *dest, *mdir; const char *with[16]; int nwith, list, dry, port, noBanner; } opt;
+static const char *bannerDir;                           /* the converter's working folder, for a manifest's {out} picture */
 
 static void die(const char *fmt, ...)
 {
@@ -254,10 +257,21 @@ static int sendGame(const Manifest *m)
 		if (!fgets(code, sizeof code, stdin)) die("no code");
 		code[strcspn(code, "\r\n ")] = 0;
 	}
-	vsPrintf(s, "HELLO %d %s", V4_PROTO, code);
+	vsPrintf(s, "HELLO %d %s banner", V4_PROTO, code);  /* "banner": a picture can be sent, if v4recv has a window for it */
 	if (vsLine(r, line, sizeof line, 10000) <= 0) die("%s", vsWhy());
-	if (strcmp(line, "OK")) die("the Vampire said: %s", !strncmp(line, "NO ", 3) ? line + 3 : line);
+	if (strcmp(line, "OK") && strncmp(line, "OK ", 3)) die("the Vampire said: %s", !strncmp(line, "NO ", 3) ? line + 3 : line);
 	vsPrintf(s, "GAME %s", m->title);
+	{
+		int bw = 0, bh = 0, w, h;
+		char from[64];
+		unsigned char *art;
+		if (!opt.noBanner && sscanf(line, "OK banner %d %d", &bw, &bh) == 2 && bw > 0 && bh > 0 && (art = artFor(m, bannerDir, bw, bh, &w, &h, from, sizeof from))) {
+			vsPrintf(s, "BANNER %d %d", w, h);
+			if (vsSendAll(s, art, (long)w * h * 3)) die("%s", vsWhy());
+			printf("Showing %s on the Vampire.\n", from);
+			free(art);
+		}
+	}
 	vsPrintf(s, "DEST %s", opt.dest ? opt.dest : m->dest);
 	if (vsLine(r, line, sizeof line, 30000) <= 0) die("%s", vsWhy());
 	if (!strcmp(line, "ASKING")) {                      /* someone at the Vampire picks the drawer */
@@ -284,19 +298,19 @@ static int sendGame(const Manifest *m)
 		double left;
 		if (crcFile(f->local, &crc, buf)) die("cannot read %s", f->local);
 		vsPrintf(s, "FILE %.0f %08lx %s", f->size, (unsigned long)crc, f->remote);
-		if (vsLine(r, line, sizeof line, V4_WAIT * 5) <= 0) die("lost the Vampire: %s", vsWhy());   /* it reads an old copy to check it: give it time */
+		if (vsLine(r, line, sizeof line, V4_WAIT * 5) <= 0) die("\nlost the Vampire: %s", vsWhy());   /* it reads an old copy to check it: give it time */
 		if (!strcmp(line, "HAVE")) { have++; done += f->size; progress(done, totalBytes, difftime(time(NULL), t0), f->remote); continue; }
 		if (strcmp(line, "SEND")) die("\nthe Vampire said: %s", !strncmp(line, "NO ", 3) ? line + 3 : line);
 		if (!(in = fopen(f->local, "rb"))) die("cannot read %s", f->local);
 		for (left = f->size; left > 0; ) {
 			size_t k = fread(buf, 1, left > CHUNK ? CHUNK : (size_t)left, in);
 			if (!k) die("\n%s got shorter while it was sent", f->local);
-			if (vsSendAll(s, buf, (long)k)) die("\nlost the Vampire: %s", vsWhy());
+			if (vsSendAll(s, buf, (long)k)) die("\nstopped: v4recv on the Vampire went away (stopped there, or the network dropped). Sending again goes on from here.");
 			left -= (double)k; done += (double)k;
 			progress(done, totalBytes, difftime(time(NULL), t0), f->remote);
 		}
 		fclose(in);
-		if (vsLine(r, line, sizeof line, V4_WAIT) <= 0) die("\nlost the Vampire: %s", vsWhy());
+		if (vsLine(r, line, sizeof line, V4_WAIT) <= 0) die("\nstopped: v4recv on the Vampire went away (stopped there, or the network dropped). Sending again goes on from here.");
 		if (!strcmp(line, "DONE")) sent++;
 		else { printf("\n%s: %s\n", f->remote, !strncmp(line, "BAD ", 4) ? line + 4 : line); if (++bad >= 3 || strstr(line, "disk full")) die("stopped"); }
 	}
@@ -419,6 +433,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--manifests") && v) { opt.mdir = v; i++; }
 		else if (!strcmp(a, "--list")) opt.list = 1;
 		else if (!strcmp(a, "--dry-run")) opt.dry = 1;
+		else if (!strcmp(a, "--no-banner")) opt.noBanner = 1;
 		else if (a[0] == '-') usage();
 		else game = a;
 	}
@@ -456,8 +471,10 @@ int main(int argc, char **argv)
 	}
 	printf("%s: %s (%s)\n", m.title, found[0].path, found[0].store);
 	if (m.prepare[0]) {                                  /* the port's converter first; then its output is sent */
-		char out[FIND_PATH], cmd[4096];
+		static char out[FIND_PATH];
+		char cmd[4096];
 		workDir(path, out, sizeof out);
+		bannerDir = out;
 		prepareCommand(&m, found[0].path, out, cmd, sizeof cmd);
 		printf("Preparing it here first, into %s:\n  %s\n", out, cmd);
 		if (opt.dry) { printf("(not run: --dry-run)\n"); return 0; }

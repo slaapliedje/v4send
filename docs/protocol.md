@@ -18,13 +18,16 @@ routers: on another subnet, give `--to ADDRESS`.
 ## The transfer
 
     v4recv: V4RECV 1 NAME
-    v4send: HELLO 1 CODE                the code v4recv shows
+    v4send: HELLO 1 CODE [banner]       the code v4recv shows; "banner": it can send a picture
     v4recv: OK                          or NO wrong code (three wrong codes: it quits)
+            OK banner W H               it has a window that shows a picture, of at most W x H
     v4send: GAME TITLE                  shown on the Vampire
+    v4send: BANNER W H                  only after "OK banner": then W*H*3 bytes, 24-bit RGB, no reply
     v4send: DEST DRAWER                 e.g. Games:WarWind
+    v4recv: ASKING                      (sometimes) someone at the Vampire is picking the drawer: wait
     v4recv: DEST FREE_KB DRAWER         the drawer it will really use, and the free space there
                                         or NO REASON
-    v4send: TOTAL FILES KB
+    v4send: TOTAL FILES KB              too much for the room there: the first FILE is answered NO
     then for each file:
     v4send: FILE SIZE CRC32 PATH        CRC32 in 8 hex digits; PATH under the drawer, '/' between names
     v4recv: HAVE                        it is there with that size and CRC: not sent

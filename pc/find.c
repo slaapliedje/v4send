@@ -131,6 +131,7 @@ int manifestRead(const char *file, Manifest *m, char *why, int wn)
 		else if (!strcmp(k, "folder")) ADD(folder, nfolder);
 		else if (!strcmp(k, "steam")) ADD(steam, nsteam);
 		else if (!strcmp(k, "gog")) ADD(gog, ngog);
+		else if (!strcmp(k, "banner")) snprintf(m->banner, sizeof m->banner, "%s", v);
 		else if (!strcmp(k, "prepare")) snprintf(m->prepare, sizeof m->prepare, "%s", v);
 		else if (!strcmp(k, "prepare-if") && m->nprepIf < 16) {   /* prepare-if NAME ARGS... */
 			int used = 0;

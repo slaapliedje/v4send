@@ -62,8 +62,14 @@ v4recv's options (Shell arguments or tooltypes in its icon):
 | `WINDOW` | (Shell) open its own window, as from Workbench: for an installer that runs it |
 | `ASK` | (Shell) ask where the game goes; from Workbench and with `WINDOW` it always asks |
 | `NOASK` | don't ask: take the manifest's drawer |
-| `LIST` | name every file as it comes, as well as the progress bar |
+| `LIST` | (Shell, without `WINDOW`) name every file as it comes, as well as the progress bar |
 | `AUTOCLOSE` | close its window by itself when it is done (after an error it waits for Return) |
+
+From Workbench and with `WINDOW` it opens a window of its own: the code to type on the PC, then a
+picture of the game, a progress bar and a Stop button (the close gadget stops it too). In a plain
+Shell it stays text. The picture is the cover the store keeps on the PC (Steam's library cache,
+Heroic's image cache) or one the manifest names with `banner`; nothing is downloaded, and
+`v4send --no-banner` sends none. It needs a Workbench with more than 256 colours.
 
 With `DEST` it never asks. Without `DEST` and without asking, it takes the manifest's drawer
 (e.g. `Games:WarWind`), but never on a system volume; the volume has to exist.
