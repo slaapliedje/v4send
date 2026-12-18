@@ -100,6 +100,11 @@ at 7 MB/s.
     option  films  Data/VIDS  the films (218 MB)
 
 `option NAME PATH WORDS` leaves PATH out unless `--with NAME` is given.
+`banner FILE` names a picture for v4recv's window (PNG, baseline JPEG or PPM; `{here}/...` beside
+the manifest or `{out}/...` made by the converter); without it the store's cover on the PC is used.
+
+Started with no arguments (double-clicked), v4send shows the games it found and asks the rest.
+Port authors: see [docs/porting.md](docs/porting.md).
 
 **Converting on the PC first.** A port whose Amiga data has to be made from the game's (music to
 another format, videos re-encoded, a CD image unpacked) can have its own converter run on the PC,

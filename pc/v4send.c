@@ -31,10 +31,13 @@
 #include <windows.h>
 #define strcasecmp _stricmp
 #define strncasecmp _strnicmp
+#include <io.h>
+#define ISATTY(fd) _isatty(fd)
 #else
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#define ISATTY(fd) isatty(fd)
 #endif
 
 #define CHUNK 65536
@@ -86,6 +89,18 @@ static int addManifest(const char *name, int isDir, void *ctx)
 		l->n++;
 	}
 	return 0;
+}
+
+static void allManifests(Names *l)                      /* every manifest it can see, by name */
+{
+	char a[FIND_PATH], b[FIND_PATH];
+	l->n = 0;
+	if (opt.mdir) dirEach(opt.mdir, addManifest, l);
+	snprintf(a, sizeof a, "%s/manifests", exeDir); dirEach(a, addManifest, l);
+	snprintf(b, sizeof b, "%s/../manifests", exeDir); dirEach(b, addManifest, l);
+	dirEach("manifests", addManifest, l);
+	dirEach(".", addManifest, l);
+	qsort(l->names, (size_t)l->n, sizeof l->names[0], (int (*)(const void *, const void *))strcmp);
 }
 
 /* ---- the files: each 'copy' entry under the game's folder, the options left out unless asked for ---- */
@@ -168,6 +183,7 @@ static void listFiles(const Manifest *m, const char *dir)
 	qsort(files, (size_t)nfiles, sizeof *files, byRemote);
 }
 
+static int pauseAtEnd, menuUsed;                        /* started from the menu; and its window shuts with it (Windows) */
 static int crcFile(const char *p, uint32_t *crc, unsigned char *buf)
 {
 	FILE *f = fopen(p, "rb");
@@ -188,7 +204,7 @@ static int discover(char *host, int hn, int *port)
 	uint32_t from[16];
 	int n = 0, round;
 	if (u == VS_BAD) { fprintf(stderr, "v4send: cannot ask the network: %s\n", vsWhy()); return -1; }
-	printf("Looking for a Vampire running v4recv ...\n");
+	{ static int said; if (!said++) printf("Looking for a Vampire running v4recv ...\n"); fflush(stdout); }
 	for (round = 0; round < 4 && !n; round++) {
 		clock_t t0;
 		vsSendTo(u, V4_ASK, (int)strlen(V4_ASK), 0xffffffffu, opt.port);
@@ -245,7 +261,10 @@ static int sendGame(const Manifest *m)
 	time_t t0;
 	if (!buf || !r) die("out of memory");
 	if (opt.to) snprintf(host, sizeof host, "%s", opt.to);
-	else if (discover(host, sizeof host, &port)) die("no Vampire answered. Start v4recv on it, or give its address with --to.");
+	else {                                              /* from the menu it keeps looking: v4recv may not be started yet */
+		int tries = pauseAtEnd || menuUsed ? 150 : 1;
+		while (discover(host, sizeof host, &port)) if (--tries <= 0) die("no Vampire answered. Start v4recv on it, or give its address with --to.");
+	}
 	{ char *c = strchr(host, ':'); if (c) { port = atoi(c + 1); *c = 0; } }
 	if ((s = vsConnect(host, port, 10000)) == VS_BAD) die("%s", vsWhy());
 	vsReader(r, s);
@@ -404,6 +423,58 @@ static void prepareCommand(const Manifest *m, const char *game, const char *out,
 		if (optionWanted(m->prepIf[i].name)) snprintf(cmd + strlen(cmd), n - strlen(cmd), " %s", m->prepIf[i].args);
 }
 
+/* Started without a game, by someone at the keyboard: the games found here, and the questions
+ * the options would have answered. Double-clicked on Windows its window would shut at the end
+ * before anything could be read, so there it waits for Enter. */
+static void pauseNow(void)
+{
+	char b[8];
+	if (!pauseAtEnd) return;
+	printf("\nPress Enter to close.");
+	fflush(stdout);
+	if (!fgets(b, sizeof b, stdin)) return;
+}
+static const char *menu(void)
+{
+	static Names l;
+	static char withBuf[16][32];
+	static Manifest m;
+	int have[64], n = 0, i, pick = 0;
+	char path[FIND_PATH], why[256], line[64];
+	Found f[FIND_MAX];
+#ifdef _WIN32
+	{ DWORD ids[2]; if (GetConsoleProcessList(ids, 2) == 1) pauseAtEnd = 1; }   /* the console is ours alone: double-clicked */
+#endif
+	atexit(pauseNow);
+	menuUsed = 1;
+	printf("v4send %s: game files from this computer to a Vampire running v4recv.\n\n", V4_VERSION);
+	allManifests(&l);
+	if (!l.n) die("no .manifest files here. Start v4send in the folder of the port's PC download (it has a 'manifests' folder), or see v4send --help.");
+	for (i = 0; i < l.n; i++) {
+		if (manifestPath(l.names[i], path, sizeof path) || manifestRead(path, &m, why, sizeof why)) continue;
+		if (findGame(&m, f, FIND_MAX) < 1) { printf("     %s: not found on this computer\n", m.title); continue; }
+		have[n++] = i;
+		printf(" %2d  %s   (%s: %s)\n", n, m.title, f[0].store, f[0].path);
+	}
+	if (!n) die("none of these games is installed here as far as it can see. Give a game's folder: v4send --from FOLDER GAME");
+	while (pick < 1 || pick > n) {
+		if (n == 1) { pick = 1; break; }
+		printf("\nWhich one (1-%d)? ", n); fflush(stdout);
+		if (!fgets(line, sizeof line, stdin)) exit(1);
+		pick = atoi(line);
+	}
+	manifestPath(l.names[have[pick - 1]], path, sizeof path);
+	manifestRead(path, &m, why, sizeof why);
+	printf("\n%s.\n", m.title);
+	for (i = 0; i < m.nitem; i++) if (m.item[i].isOption && opt.nwith < 16) {
+		printf("Also send %s? (y/N) ", m.item[i].about[0] ? m.item[i].about : m.item[i].name); fflush(stdout);
+		if (!fgets(line, sizeof line, stdin)) exit(1);
+		if (line[0] == 'y' || line[0] == 'Y') { snprintf(withBuf[opt.nwith], sizeof withBuf[0], "%s", m.item[i].name); opt.with[opt.nwith] = withBuf[opt.nwith]; opt.nwith++; }
+	}
+	printf("\nOn the Vampire, start v4recv now (its icon, or the port's installer). It shows a code.\n\n");
+	return l.names[have[pick - 1]];
+}
+
 static void usage(void)
 {
 	fprintf(stderr, "usage: v4send [--to ADDRESS] [--code N] [--from DIR] [--dest DRAWER] [--with OPTION] [--dry-run] GAME\n"
@@ -438,15 +509,9 @@ int main(int argc, char **argv)
 		else game = a;
 	}
 	if (opt.list) {                                      /* every manifest, and where each game is on this computer */
-		Names l; char a[FIND_PATH], b[FIND_PATH];
-		l.n = 0;
-		if (opt.mdir) dirEach(opt.mdir, addManifest, &l);
-		snprintf(a, sizeof a, "%s/manifests", exeDir); dirEach(a, addManifest, &l);
-		snprintf(b, sizeof b, "%s/../manifests", exeDir); dirEach(b, addManifest, &l);
-		dirEach("manifests", addManifest, &l);
-		dirEach(".", addManifest, &l);
+		Names l;
+		allManifests(&l);
 		if (!l.n) die("no .manifest files found (--manifests DIR)");
-		qsort(l.names, (size_t)l.n, sizeof l.names[0], (int (*)(const void *, const void *))strcmp);
 		for (i = 0; i < l.n; i++) {
 			int n, j;
 			if (manifestPath(l.names[i], path, sizeof path) || manifestRead(path, &m, why, sizeof why)) { printf("%-12s %s\n", l.names[i], why); continue; }
@@ -456,7 +521,10 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (!game) usage();
+	if (!game) {                                         /* started with nothing (double-clicked): a menu */
+		if (!ISATTY(0)) usage();
+		game = menu();
+	}
 	if (manifestPath(game, path, sizeof path)) die("no manifest for %s (v4send --list shows the games)", game);
 	if (manifestRead(path, &m, why, sizeof why)) die("%s", why);
 	if (opt.from) {
