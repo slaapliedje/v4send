@@ -67,16 +67,18 @@ static unsigned char *steamArt(const Want *a, const char *root)
 	return NULL;
 }
 
-/* Heroic: gog_store/library.json has each game's "art_square" address; the picture is in images-cache, named by that address's SHA-256. */
-static unsigned char *heroicArt(const Want *a, const char *dir)
+/* Heroic: its library files give each game's "art_cover" (wide) and "art_square" (the box) addresses; a picture
+ * it has shown is in images-cache, named by the SHA-256 of its address. Which file names the cached ones varies. */
+static unsigned char *heroicFile(const Want *a, const char *dir, const char *json)
 {
+	static const char *keys[] = { "\"art_cover\"", "\"art_square\"" };
 	char p[FIND_PATH], key[64], hex[65];
 	FILE *f;
 	long n;
 	char *t;
 	unsigned char *r = NULL;
-	int i;
-	snprintf(p, sizeof p, "%s/gog_store/library.json", dir);
+	int i, k;
+	snprintf(p, sizeof p, "%s/%s", dir, json);
 	if (!(f = fopen(p, "rb"))) return NULL;
 	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) <= 0 || n > 256L * 1024 * 1024 || fseek(f, 0, SEEK_SET) || !(t = malloc((size_t)n + 1))) { fclose(f); return NULL; }
 	n = (long)fread(t, 1, (size_t)n, f); t[n] = 0;
@@ -87,19 +89,25 @@ static unsigned char *heroicArt(const Want *a, const char *dir)
 		for (g = t; (g = strstr(g, "\"app_name\"")) && !r; g += 10) {
 			s = g + 10 + strspn(g + 10, " \t:");
 			if (strncmp(s, key, strlen(key))) continue;
-			if (!(s = strstr(s, "\"art_square\"")) || s - g > 4000) break;
-			s += 12 + strspn(s + 12, " \t:");
-			if (*s != '"' || !(e = strchr(s + 1, '"'))) break;
-			for (q = s + 1; q < e; q++) if (*q == '\\') break;              /* an escaped address: not one of GOG's */
-			if (q < e) break;
-			sha256((unsigned char *)s + 1, (size_t)(e - s - 1), hex);
-			snprintf(p, sizeof p, "%s/images-cache/%s", dir, hex);
-			r = try(a, p, "the GOG cover Heroic keeps");
-			break;
+			for (k = 0; k < 2 && !r; k++) {
+				if (!(s = strstr(g, keys[k])) || s - g > 4000) continue;
+				s += strlen(keys[k]); s += strspn(s, " \t:");
+				if (*s != '"' || !(e = strchr(s + 1, '"'))) continue;
+				for (q = s + 1; q < e; q++) if (*q == '\\') break;          /* an escaped address: not one of GOG's */
+				if (q < e) continue;
+				sha256((unsigned char *)s + 1, (size_t)(e - s - 1), hex);
+				snprintf(p, sizeof p, "%s/images-cache/%s", dir, hex);
+				r = try(a, p, "the GOG cover Heroic keeps");
+			}
 		}
 	}
 	free(t);
 	return r;
+}
+static unsigned char *heroicArt(const Want *a, const char *dir)
+{
+	unsigned char *r = heroicFile(a, dir, "store_cache/gog_library.json");
+	return r ? r : heroicFile(a, dir, "gog_store/library.json");
 }
 
 unsigned char *artFor(const Manifest *m, const char *workDir, int maxW, int maxH, int *w, int *h, char *from, int fn)

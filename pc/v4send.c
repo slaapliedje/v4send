@@ -563,6 +563,11 @@ int main(int argc, char **argv)
 	if (opt.dry) {
 		for (i = 0; i < nfiles; i++) printf("  %10.0f  %s\n", files[i].size, files[i].remote);
 		printf("%d files, %.1f MB, to %s\n", nfiles, totalBytes / 1048576, opt.dest ? opt.dest : m.dest);
+		{
+			int w, h; char from[64]; unsigned char *art = opt.noBanner ? NULL : artFor(&m, bannerDir, 460, 215, &w, &h, from, sizeof from);
+			if (art) printf("Picture for v4recv's window: %s (%d x %d)\n", from, w, h); else printf("Picture for v4recv's window: none found\n");
+			free(art);
+		}
 		return 0;
 	}
 	if (vsInit()) die("%s", vsWhy());
