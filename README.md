@@ -20,7 +20,8 @@ the Amiga. v4send and v4recv know nothing about any game; a port ships its own m
 From the [releases](https://github.com/slaapliedje/v4send/releases):
 
 - **Vampire:** unpack `v4recv-VERSION-amiga.zip` (UnZip comes with ApolloOS) anywhere, for
-  example SYS:Tools. It needs a TCP/IP stack (bsdsocket.library).
+  example SYS:Tools. It needs a TCP/IP stack (bsdsocket.library). On an Amiga without an FPU
+  (a plain 68020 or 68030) use `v4recv-68020` from the same drawer; it works the same.
 - **Linux:** unpack `v4send-VERSION-linux-x86_64.tar.gz` and run `v4send/v4send`.
 - **Windows:** unpack `v4send-VERSION-windows-x86_64.zip` and run `v4send\v4send.exe` from a
   command prompt. Windows Firewall may ask the first time: allow it on private networks, so it can

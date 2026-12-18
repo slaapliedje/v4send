@@ -27,11 +27,17 @@ $(B)/v4send: pc/v4send.c pc/find.c pc/art.c pc/image.c $(COMMON) $(HDRS) | $(B)
 $(B)/v4recv: amiga/v4recv.c $(COMMON) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -o $@ amiga/v4recv.c $(COMMON)
 
-amiga: $(B)/amiga/v4recv
+amiga: $(B)/amiga/v4recv $(B)/amiga/v4recv-68020
 $(B)/amiga/v4recv: amiga/v4recv.c amiga/gui.c amiga/gui.h $(COMMON) $(HDRS) | $(B)
 	$(AMIGACC) $(AMIGACFLAGS) -o $@ amiga/v4recv.c amiga/gui.c $(COMMON) -Wl,-Map,$@.map
 	@if $(AMIGACC:gcc=objdump) -d $@ | grep -E 'btst #-[0-9]+,-?[0-9]+\((a5|a7|sp)\)'; then echo "miscompiled btst found"; exit 1; fi
 	@if grep -q '__divsf3\|__mulsf3\|__adddf3' $@.map; then echo "soft floats linked in: -mhard-float did not take"; exit 1; fi
+
+# For Amigas without an FPU (a plain 68020/68030, a PiStorm set up as one): no FPU instructions at all.
+$(B)/amiga/v4recv-68020: amiga/v4recv.c amiga/gui.c amiga/gui.h $(COMMON) $(HDRS) | $(B)
+	$(AMIGACC) $(filter-out -m68060 -mhard-float,$(AMIGACFLAGS)) -m68020 -msoft-float -o $@ amiga/v4recv.c amiga/gui.c $(COMMON) -lm
+	@if $(AMIGACC:gcc=objdump) -d $@ | grep -E 'btst #-[0-9]+,-?[0-9]+\((a5|a7|sp)\)'; then echo "miscompiled btst found"; exit 1; fi
+	@if $(AMIGACC:gcc=objdump) -d $@ | grep -P '\tf(move|add|sub|mul|div|cmp|tst|int|sgl)[a-z]*(\.[a-z])?\s'; then echo "FPU instructions in the 68020 build"; exit 1; fi
 
 $(B)/mkicon: tools/mkicon.c tools/amigaicon.c tools/amigaicon.h | $(B)
 	$(CC) $(CFLAGS) -o $@ tools/mkicon.c tools/amigaicon.c
@@ -62,10 +68,10 @@ dist-mac: | $(B)
 	cp $(B)/v4send-mac $(DIST)/mac/v4send/v4send && cp README.md COPYING $(DIST)/mac/v4send/
 	cd $(DIST)/mac && rm -f ../v4send-$(VERSION)-macos.zip && zip -qr ../v4send-$(VERSION)-macos.zip v4send
 
-dist-amiga: $(B)/amiga/v4recv $(B)/mkicon
+dist-amiga: $(B)/amiga/v4recv $(B)/amiga/v4recv-68020 $(B)/mkicon
 	rm -rf $(DIST)/amiga && mkdir -p $(DIST)/amiga/v4recv
-	cp $(B)/amiga/v4recv COPYING $(DIST)/amiga/v4recv/ && cp README.md $(DIST)/amiga/v4recv/README.txt
-	$(B)/mkicon $(DIST)/amiga/v4recv/v4recv.info && $(B)/mkicon $(DIST)/amiga/v4recv.info --drawer
+	cp $(B)/amiga/v4recv $(B)/amiga/v4recv-68020 COPYING $(DIST)/amiga/v4recv/ && cp README.md $(DIST)/amiga/v4recv/README.txt
+	$(B)/mkicon $(DIST)/amiga/v4recv/v4recv.info && $(B)/mkicon $(DIST)/amiga/v4recv/v4recv-68020.info && $(B)/mkicon $(DIST)/amiga/v4recv.info --drawer
 	cd $(DIST)/amiga && rm -f ../v4recv-$(VERSION)-amiga.zip && zip -qr ../v4recv-$(VERSION)-amiga.zip v4recv v4recv.info
 
 dist: dist-linux dist-win dist-amiga
